@@ -374,6 +374,14 @@ function New-DesktopShortcutFromStartMenu {
             'Everything'                          = @{ Patterns = @('Everything'); Exe = @('Everything.exe') }
             'TreeSize Free'                       = @{ Patterns = @('TreeSize Free*'); Exe = @('TreeSizeFree.exe') }
             'Revo Uninstaller'                    = @{ Patterns = @('Revo Uninstaller*'); Exe = @('RevoUnin.exe') }
+            'BlueScreenView'                      = @{ Patterns = @('BlueScreenView*'); Exe = @('BlueScreenView.exe') }
+            'OCCT Personal Edition'               = @{ Patterns = @('OCCT*'); Exe = @('OCCT.exe') }
+            'FurMark 2'                           = @{ Patterns = @('FurMark*'); Exe = @('FurMark.exe', 'FurMark2.exe') }
+            'Cinebench R23'                       = @{ Patterns = @('Cinebench*'); Exe = @('Cinebench.exe') }
+            'Autoruns'                            = @{ Patterns = @('Autoruns*'); Exe = @('Autoruns*.exe') }
+            'Process Explorer'                    = @{ Patterns = @('Process Explorer*'); Exe = @('procexp*.exe') }
+            'Malwarebytes AdwCleaner'             = @{ Patterns = @('AdwCleaner*'); Exe = @('adwcleaner*.exe') }
+            'Snappy Driver Installer'             = @{ Patterns = @('Snappy Driver Installer*'); Exe = @('SDI*.exe', 'snappy*.exe') }
         }
 
         $meta = $appShortcutMap[$AppName]
@@ -2000,10 +2008,11 @@ Show-Status 'Nu exista setari salvate de restaurat.'
 
 $tabService = New-Object System.Windows.Forms.TabPage
 $tabService.Text = 'Service'
+$tabService.AutoScroll = $true
 [void]$tabs.TabPages.Add($tabService)
 
 $serviceInfoLabel = New-Object System.Windows.Forms.Label
-$serviceInfoLabel.Text = 'Verificare si reparare Windows. Comenzile se deschid intr-o fereastra separata pentru a afisa rezultatele.'
+$serviceInfoLabel.Text = 'Verificare, reparare si mentenanta Windows. Deruleaza pentru actiunile suplimentare; comenzile se deschid intr-o fereastra separata.'
 $serviceInfoLabel.Location = New-Object System.Drawing.Point(20, 20)
 $serviceInfoLabel.Size = New-Object System.Drawing.Size(535, 38)
 $tabService.Controls.Add($serviceInfoLabel)
@@ -2182,6 +2191,257 @@ $serviceNoteLabel.Location = New-Object System.Drawing.Point(20, 255)
 $serviceNoteLabel.Size = New-Object System.Drawing.Size(535, 42)
 $tabService.Controls.Add($serviceNoteLabel)
 
+function Start-ServiceUtility {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Title,
+
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Confirmation,
+
+        [string[]]$ArgumentList = @()
+    )
+
+    $confirmationResult = [System.Windows.Forms.MessageBox]::Show(
+        $Confirmation,
+        "Windows Toolkit - $Title",
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Question,
+        [System.Windows.Forms.MessageBoxDefaultButton]::Button2
+    )
+    if ($confirmationResult -ne [System.Windows.Forms.DialogResult]::Yes) {
+        return
+    }
+
+    try {
+        $startParameters = @{
+            FilePath = $FilePath
+            ErrorAction = 'Stop'
+        }
+        if ($ArgumentList.Count -gt 0) {
+            $startParameters.ArgumentList = $ArgumentList
+        }
+        Start-Process @startParameters | Out-Null
+        Show-Status "$Title a fost pornit."
+    }
+    catch {
+        Show-Status "Nu s-a putut porni $Title."
+        [System.Windows.Forms.MessageBox]::Show(
+            $_.Exception.Message,
+            'Windows Toolkit - Eroare',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
+    }
+}
+
+$networkResetScript = @'
+& "$env:SystemRoot\System32\ipconfig.exe" /flushdns
+if ($LASTEXITCODE -ne 0) { throw "ipconfig /flushdns s-a incheiat cu codul $LASTEXITCODE." }
+& "$env:SystemRoot\System32\netsh.exe" winsock reset
+if ($LASTEXITCODE -ne 0) { throw "netsh winsock reset s-a incheiat cu codul $LASTEXITCODE." }
+& "$env:SystemRoot\System32\netsh.exe" int ip reset
+if ($LASTEXITCODE -ne 0) { throw "netsh int ip reset s-a incheiat cu codul $LASTEXITCODE." }
+Write-Host 'Resetarea s-a incheiat. Reporneste Windows pentru aplicarea tuturor modificarilor.' -ForegroundColor Yellow
+'@
+
+$wifiProfilesScript = @'
+$output = & "$env:SystemRoot\System32\netsh.exe" wlan show profiles
+if ($LASTEXITCODE -ne 0) { throw "netsh wlan show profiles s-a incheiat cu codul $LASTEXITCODE." }
+$profiles = @($output | ForEach-Object {
+    if ($_ -match '^\s*[^:]*?(?:profile|profil)[^:]*:\s*(.+?)\s*$') {
+        $Matches[1]
+    }
+})
+if ($profiles.Count -eq 0) {
+    Write-Host 'Nu au fost gasite profiluri Wi-Fi salvate sau Windows nu a raportat niciun profil.'
+}
+else {
+    Write-Host 'Profiluri Wi-Fi salvate (fara parole):' -ForegroundColor Cyan
+    $profiles | ForEach-Object { Write-Host "- $_" }
+}
+'@
+
+$batteryReportScript = @'
+$reportPath = Join-Path $env:TEMP 'battery-report.html'
+& "$env:SystemRoot\System32\powercfg.exe" /batteryreport /output $reportPath
+if ($LASTEXITCODE -ne 0) { throw "powercfg /batteryreport s-a incheiat cu codul $LASTEXITCODE." }
+if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { throw "Raportul nu a fost creat: $reportPath" }
+Start-Process -FilePath $reportPath -ErrorAction Stop
+Write-Host "Raport baterie: $reportPath" -ForegroundColor Green
+'@
+
+$energyReportScript = @'
+$reportPath = Join-Path $env:TEMP 'energy-report.html'
+& "$env:SystemRoot\System32\powercfg.exe" /energy /duration 60 /output $reportPath
+if ($LASTEXITCODE -ne 0) { throw "powercfg /energy s-a incheiat cu codul $LASTEXITCODE." }
+if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { throw "Raportul nu a fost creat: $reportPath" }
+Start-Process -FilePath $reportPath -ErrorAction Stop
+Write-Host "Raport energie: $reportPath" -ForegroundColor Green
+'@
+
+$tempCleanupScript = @'
+$paths = @($env:TEMP, (Join-Path $env:SystemRoot 'Temp')) | Where-Object { $_ } | Select-Object -Unique
+$removed = 0
+$failures = New-Object System.Collections.Generic.List[string]
+foreach ($path in $paths) {
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+    try {
+        $items = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)
+    }
+    catch {
+        $failures.Add("$path : $($_.Exception.Message)")
+        continue
+    }
+    foreach ($item in $items) {
+        try {
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+            $removed++
+        }
+        catch {
+            $failures.Add("$($item.FullName) : $($_.Exception.Message)")
+        }
+    }
+}
+Write-Host "Elemente temporare sterse: $removed"
+if ($failures.Count -gt 0) {
+    Write-Host 'Unele fisiere nu au putut fi sterse (posibil folosite de Windows sau de aplicatii):' -ForegroundColor Yellow
+    $failures | ForEach-Object { Write-Host "- $_" -ForegroundColor Yellow }
+}
+'@
+
+$windowsUpdateResetScript = @'
+$serviceNames = @('wuauserv', 'bits')
+$runningServices = @()
+$softwareDistribution = Join-Path $env:SystemRoot 'SoftwareDistribution'
+$backupName = 'SoftwareDistribution.toolkit-{0}' -f (Get-Date -Format 'yyyyMMdd-HHmmss')
+$backupPath = Join-Path $env:SystemRoot $backupName
+try {
+    foreach ($name in $serviceNames) {
+        $service = Get-Service -Name $name -ErrorAction Stop
+        if ($service.Status -eq 'Running') {
+            $runningServices += $name
+            Stop-Service -Name $name -Force -ErrorAction Stop
+        }
+    }
+    if (Test-Path -LiteralPath $softwareDistribution -PathType Container) {
+        Rename-Item -LiteralPath $softwareDistribution -NewName $backupName -ErrorAction Stop
+        Write-Host "Cache-ul Windows Update a fost mutat in: $backupPath" -ForegroundColor Green
+    }
+    else {
+        Write-Host 'Folderul SoftwareDistribution nu exista; nu a fost nevoie de redenumire.'
+    }
+}
+finally {
+    $startFailures = New-Object System.Collections.Generic.List[string]
+    foreach ($name in $runningServices) {
+        try {
+            Start-Service -Name $name -ErrorAction Stop
+        }
+        catch {
+            $startFailures.Add("$name : $($_.Exception.Message)")
+        }
+    }
+    if ($startFailures.Count -gt 0) {
+        throw "Nu au putut fi repornite toate serviciile: $($startFailures -join '; ')"
+    }
+}
+'@
+
+$componentCleanupScript = @'
+& "$env:SystemRoot\System32\dism.exe" /Online /Cleanup-Image /StartComponentCleanup
+if ($LASTEXITCODE -ne 0) { throw "DISM StartComponentCleanup s-a incheiat cu codul $LASTEXITCODE." }
+'@
+
+$restorePointScript = @'
+Checkpoint-Computer -Description 'Toolkit Backup' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
+Write-Host 'Punctul de restaurare a fost creat.' -ForegroundColor Green
+'@
+
+$serviceActionGroups = @(
+    [PSCustomObject]@{
+        Title = 'Retea si Internet'
+        Actions = @(
+            [PSCustomObject]@{ Name = 'Resetare retea & DNS'; Title = 'Resetare retea & DNS'; CommandScript = $networkResetScript; Confirmation = 'Se vor reseta cache-ul DNS, Winsock si configuratia TCP/IP. Conexiunile VPN si unele configurari de retea pot necesita refacere; este recomandata repornirea Windows. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Profiluri Wi-Fi (fara parole)'; Title = 'Profiluri Wi-Fi salvate'; CommandScript = $wifiProfilesScript; Confirmation = 'Se va afisa lista profilurilor Wi-Fi salvate pe acest PC, fara parole. Continui?'; RequiresAdministrator = $false }
+        )
+    }
+    [PSCustomObject]@{
+        Title = 'Baterie si energie'
+        Actions = @(
+            [PSCustomObject]@{ Name = 'Raport baterie'; Title = 'Raport baterie'; CommandScript = $batteryReportScript; Confirmation = 'Se va genera raportul bateriei in folderul temporar si se va deschide in browser. Continui?'; RequiresAdministrator = $false }
+            [PSCustomObject]@{ Name = 'Raport energie (60 sec.)'; Title = 'Raport energie'; CommandScript = $energyReportScript; Confirmation = 'Windows va monitoriza sistemul timp de 60 de secunde si va genera un raport HTML. Salveaza-ti lucrul inainte. Continui?'; RequiresAdministrator = $true }
+        )
+    }
+    [PSCustomObject]@{
+        Title = 'Curatare si reparare sistem'
+        Actions = @(
+            [PSCustomObject]@{ Name = 'Curatare fisiere temporare'; Title = 'Curatare fisiere temporare'; CommandScript = $tempCleanupScript; Confirmation = 'Se vor sterge continuturile folderelor temporare ale utilizatorului si Windows. Fisierele folosite vor fi pastrate si raportate. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Resetare Windows Update'; Title = 'Resetare Windows Update'; CommandScript = $windowsUpdateResetScript; Confirmation = 'Serviciile Windows Update si BITS aflate in executie vor fi oprite temporar, iar cache-ul SoftwareDistribution va fi redenumit. Windows il va recrea; backup-ul ramane pe disc. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Curatare componente DISM'; Title = 'Curatare componente DISM'; CommandScript = $componentCleanupScript; Confirmation = 'DISM va elimina versiunile inlocuite ale componentelor Windows. Dupa curatare, unele actualizari vechi nu vor mai putea fi dezinstalate. Continui?'; RequiresAdministrator = $true }
+        )
+    }
+    [PSCustomObject]@{
+        Title = 'Mentenanta rapida'
+        Actions = @(
+            [PSCustomObject]@{ Name = 'Creare punct restaurare'; Title = 'Punct de restaurare'; CommandScript = $restorePointScript; Confirmation = 'Se va incerca crearea punctului de restaurare „Toolkit Backup”. Este necesar ca System Protection sa fie activata; Windows poate limita crearea la un punct la 24 de ore. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Testare memorie la restart'; Title = 'Windows Memory Diagnostic'; LaunchPath = 'mdsched.exe'; Confirmation = 'Windows Memory Diagnostic va oferi optiuni pentru testarea memoriei la urmatoarea repornire. Salveaza-ti lucrul inainte. Continui?' }
+            [PSCustomObject]@{ Name = 'Device Manager'; Title = 'Device Manager'; LaunchPath = 'devmgmt.msc'; Confirmation = 'Se va deschide Device Manager. Continui?' }
+            [PSCustomObject]@{ Name = 'Disk Management'; Title = 'Disk Management'; LaunchPath = 'diskmgmt.msc'; Confirmation = 'Se va deschide Disk Management. Nu modifica partitii sau volume daca nu esti sigur de efecte. Continui?' }
+            [PSCustomObject]@{ Name = 'Event Viewer'; Title = 'Event Viewer'; LaunchPath = 'eventvwr.msc'; Confirmation = 'Se va deschide Event Viewer. Continui?' }
+            [PSCustomObject]@{ Name = 'Curatare Disk (C:)'; Title = 'Curatare Disk'; LaunchPath = 'cleanmgr.exe'; LaunchArguments = @('/d', 'C:'); Confirmation = 'Se va deschide Disk Cleanup pentru unitatea C:. Verifica optiunile inainte de stergere. Continui?' }
+        )
+    }
+)
+
+$serviceGroupY = 305
+foreach ($groupDefinition in $serviceActionGroups) {
+    $groupBox = New-Object System.Windows.Forms.GroupBox
+    $groupBox.Text = $groupDefinition.Title
+    $groupBox.Location = New-Object System.Drawing.Point(20, $serviceGroupY)
+    $groupHeight = 42 + ([int][Math]::Ceiling($groupDefinition.Actions.Count / 2) * 40)
+    $groupBox.Size = New-Object System.Drawing.Size(535, $groupHeight)
+    $tabService.Controls.Add($groupBox)
+
+    for ($actionIndex = 0; $actionIndex -lt $groupDefinition.Actions.Count; $actionIndex++) {
+        $action = $groupDefinition.Actions[$actionIndex]
+        $buttonAction = $action
+        $button = New-Object System.Windows.Forms.Button
+        $button.Text = $buttonAction.Name
+        $buttonX = 12 + (($actionIndex % 2) * 260)
+        $buttonY = 22 + ([int][Math]::Floor($actionIndex / 2) * 38)
+        $button.Location = New-Object System.Drawing.Point($buttonX, $buttonY)
+        $button.Size = New-Object System.Drawing.Size(250, 32)
+        $groupBox.Controls.Add($button)
+        $appToolTip.SetToolTip($button, $buttonAction.Confirmation)
+        $button.Add_Click({
+            $selectedAction = $buttonAction
+            if ($selectedAction.CommandScript) {
+                Start-ServiceCheck `
+                    -Title $selectedAction.Title `
+                    -CommandScript $selectedAction.CommandScript `
+                    -Confirmation $selectedAction.Confirmation `
+                    -RequiresAdministrator $selectedAction.RequiresAdministrator
+            }
+            else {
+                $launchArguments = @()
+                if ($selectedAction.LaunchArguments) {
+                    $launchArguments = $selectedAction.LaunchArguments
+                }
+                Start-ServiceUtility `
+                    -Title $selectedAction.Title `
+                    -FilePath $selectedAction.LaunchPath `
+                    -Confirmation $selectedAction.Confirmation `
+                    -ArgumentList $launchArguments
+            }
+        }.GetNewClosure())
+    }
+    $serviceGroupY += $groupBox.Height + 8
+}
+
 $tabAppService = New-Object System.Windows.Forms.TabPage
 $tabAppService.Text = 'App Service'
 [void]$tabs.TabPages.Add($tabAppService)
@@ -2194,7 +2454,7 @@ $tabAppService.Controls.Add($appServiceInfo)
 
 $appServiceNote = New-Object System.Windows.Forms.Label
 $appServiceNote.Text = 'Treci cu mouse-ul peste o aplicatie pentru a vedea ce face.'
-$appServiceNote.Location = New-Object System.Drawing.Point(20, 280)
+$appServiceNote.Location = New-Object System.Drawing.Point(20, 350)
 $appServiceNote.Size = New-Object System.Drawing.Size(535, 45)
 $tabAppService.Controls.Add($appServiceNote)
 
@@ -2208,25 +2468,33 @@ $serviceAppList = @(
     [PSCustomObject]@{ Name = 'Rufus'; Id = 'Rufus.Rufus'; Architecture = ''; CleanupPaths = @('Rufus'); Description = 'Creeaza stick-uri USB bootabile pentru instalarea sau recuperarea sistemelor. Scrierea imaginii sterge continutul stick-ului selectat.' },
     [PSCustomObject]@{ Name = 'Everything'; Id = 'voidtools.Everything'; Architecture = ''; CleanupPaths = @('Everything', 'voidtools\Everything'); Description = 'Cauta rapid fisiere si foldere dupa nume pe volumele NTFS indexate.' },
     [PSCustomObject]@{ Name = 'TreeSize Free'; Id = 'JAMSoftware.TreeSize.Free'; Architecture = ''; CleanupPaths = @('TreeSize Free', 'JAM Software\TreeSize Free'); Description = 'Analizeaza utilizarea spatiului pe disc si arata folderele si fisierele care ocupa cel mai mult.' },
-    [PSCustomObject]@{ Name = 'Revo Uninstaller'; Id = 'RevoUninstaller.RevoUninstaller'; Architecture = ''; CleanupPaths = @('Revo Uninstaller', 'VS Revo Group\Revo Uninstaller'); Description = 'Dezinstaleaza aplicatii si poate cauta fisiere si intrari de registru ramase dupa dezinstalare.' }
+    [PSCustomObject]@{ Name = 'Revo Uninstaller'; Id = 'RevoUninstaller.RevoUninstaller'; Architecture = ''; CleanupPaths = @('Revo Uninstaller', 'VS Revo Group\Revo Uninstaller'); Description = 'Dezinstaleaza aplicatii si poate cauta fisiere si intrari de registru ramase dupa dezinstalare.' },
+    [PSCustomObject]@{ Name = 'BlueScreenView'; Id = 'NirSoft.BlueScreenView'; Architecture = ''; CleanupPaths = @('BlueScreenView'); Kind = 'Winget'; Url = ''; Description = 'Citeste fisierele crash dump si afiseaza ora, codul de eroare si driverul implicat intr-un BSOD.' },
+    [PSCustomObject]@{ Name = 'OCCT Personal Edition'; Id = 'OCBase.OCCT.Personal'; Architecture = ''; CleanupPaths = @('OCCT'); Kind = 'Winget'; Url = ''; Description = 'Teste de stres pentru CPU, GPU, RAM si sursa de alimentare, cu monitorizare in timp real.' },
+    [PSCustomObject]@{ Name = 'MemTest86+'; Id = ''; Architecture = ''; CleanupPaths = @('MemTest86+', 'MemTest86Plus'); Kind = 'DownloadPage'; Url = 'https://www.memtest.org/'; Description = 'Utilitar bootabil pentru diagnosticarea erorilor fizice ale memoriei RAM. Se descarca o imagine ISO sau ZIP.' },
+    [PSCustomObject]@{ Name = 'FurMark 2'; Id = 'Geeks3D.FurMark.2'; Architecture = ''; CleanupPaths = @('FurMark 2', 'Geeks3D\FurMark2'); Kind = 'Winget'; Url = ''; Description = 'Testeaza stabilitatea, temperatura si viteza placii video sub sarcina extrema.' },
+    [PSCustomObject]@{ Name = 'Cinebench R23'; Id = 'Maxon.CinebenchR23'; Architecture = ''; CleanupPaths = @('Cinebench R23', 'MAXON\Cinebench R23'); Kind = 'Winget'; Url = ''; Description = 'Masoara performanta procesorului la un singur fir si la toate firele disponibile.' },
+    [PSCustomObject]@{ Name = 'Autoruns'; Id = 'Microsoft.Sysinternals.Autoruns'; Architecture = ''; CleanupPaths = @('Autoruns'); Kind = 'Winget'; Url = ''; Description = 'Afiseaza programele, serviciile, extensiile si driverele care pornesc automat cu Windows.' },
+    [PSCustomObject]@{ Name = 'Process Explorer'; Id = 'Microsoft.Sysinternals.ProcessExplorer'; Architecture = ''; CleanupPaths = @('Process Explorer'); Kind = 'Winget'; Url = ''; Description = 'Monitorizeaza procesele si identificarea DLL-urilor, handle-urilor si resurselor blocate.' },
+    [PSCustomObject]@{ Name = 'Malwarebytes AdwCleaner'; Id = 'Malwarebytes.AdwCleaner'; Architecture = ''; CleanupPaths = @('AdwCleaner', 'Malwarebytes\AdwCleaner'); Kind = 'Winget'; Url = ''; Description = 'Scaneaza si indeparteaza adware-ul, bloatware-ul si programele nedorite din sistem.' },
+    [PSCustomObject]@{ Name = 'Snappy Driver Installer'; Id = 'samlab-ws.SnappyDriverInstaller'; Architecture = ''; CleanupPaths = @('Snappy Driver Installer', 'SDI'); Kind = 'Winget'; Url = ''; Description = 'Descarca driverele lipsa sau depasite si le poate instala si fara o conexiune permanenta la internet.' },
+    [PSCustomObject]@{ Name = 'Ultimate Windows Tweaker'; Id = ''; Architecture = ''; CleanupPaths = @('Ultimate Windows Tweaker'); Kind = 'DownloadPage'; Url = 'https://www.thewindowsclub.com/ultimate-windows-tweaker-5-for-windows-11'; Description = 'Setari si optimizari rapide pentru Windows 11, pachetul este portabil si nu necesita instalare.' },
+    [PSCustomObject]@{ Name = 'Rescuezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Rescuezilla'); Kind = 'DownloadPage'; Url = 'https://rescuezilla.com/download.html'; Description = 'Imagine bootabila pentru backup, clonare de discuri si recuperare de date. Se ruleaza de pe un stick USB.' },
+    [PSCustomObject]@{ Name = 'Clonezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Clonezilla'); Kind = 'DownloadPage'; Url = 'https://clonezilla.org/downloads.php'; Description = 'Clonare open-source pe parti utilizate sau sector cu sector, cu interfață text. Se ruleaza de pe USB/CD.' }
 )
 $serviceAppChecks = @()
-$serviceAppLeftColumnCount = [int][Math]::Ceiling($serviceAppList.Count / 2)
+$serviceAppColumnCount = 3
+$serviceAppRowCount = [int][Math]::Ceiling($serviceAppList.Count / $serviceAppColumnCount)
 for ($i = 0; $i -lt $serviceAppList.Count; $i++) {
-    if ($i -lt $serviceAppLeftColumnCount) {
-        $columnX = 20
-        $row = $i
-    }
-    else {
-        $columnX = 300
-        $row = $i - $serviceAppLeftColumnCount
-    }
+    $column = [int][Math]::Floor($i / $serviceAppRowCount)
+    $row = $i % $serviceAppRowCount
+    $columnX = 20 + ($column * 190)
 
     $check = New-Object System.Windows.Forms.CheckBox
     $check.Text = $serviceAppList[$i].Name
     $check.Tag = $serviceAppList[$i]
     $check.Location = New-Object System.Drawing.Point($columnX, (55 + ($row * 30)))
-    $check.Size = New-Object System.Drawing.Size(265, 24)
+    $check.Size = New-Object System.Drawing.Size(185, 24)
     $check.UseVisualStyleBackColor = $true
     $tabAppService.Controls.Add($check)
     $appToolTip.SetToolTip($check, $serviceAppList[$i].Description)
@@ -2330,7 +2598,7 @@ function Get-SelectedServiceApps {
 
 $appServiceInstallButton = New-Object System.Windows.Forms.Button
 $appServiceInstallButton.Text = 'Install'
-$appServiceInstallButton.Location = New-Object System.Drawing.Point(20, 225)
+$appServiceInstallButton.Location = New-Object System.Drawing.Point(20, 295)
 $appServiceInstallButton.Size = New-Object System.Drawing.Size(100, 38)
 $tabAppService.Controls.Add($appServiceInstallButton)
 $appServiceInstallButton.Add_Click({
@@ -2345,10 +2613,22 @@ $appServiceInstallButton.Add_Click({
 
     $appServiceInstallButton.Enabled = $false
     try {
-        Ensure-WingetAvailable | Out-Null
+        $hasWingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' }).Count -gt 0
+        if ($hasWingetApps) {
+            Ensure-WingetAvailable | Out-Null
+        }
         $failed = @()
         foreach ($app in $selectedApps) {
-            if (-not (Install-WingetPackage -Id $app.Id -Name $app.Name -Architecture $app.Architecture)) {
+            if ($app.Kind -eq 'DownloadPage') {
+                try {
+                    Start-Process -FilePath $app.Url -ErrorAction Stop
+                    Show-Status "S-a deschis pagina oficiala pentru $($app.Name)."
+                }
+                catch {
+                    $failed += $app.Name
+                }
+            }
+            elseif (-not (Install-WingetPackage -Id $app.Id -Name $app.Name -Architecture $app.Architecture)) {
                 $failed += $app.Name
             }
         }
@@ -2375,7 +2655,7 @@ $appServiceInstallButton.Add_Click({
 
 $appServiceCheckUpdatesButton = New-Object System.Windows.Forms.Button
 $appServiceCheckUpdatesButton.Text = 'Check Updates'
-$appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(130, 225)
+$appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(130, 295)
 $appServiceCheckUpdatesButton.Size = New-Object System.Drawing.Size(105, 38)
 $tabAppService.Controls.Add($appServiceCheckUpdatesButton)
 $appServiceCheckUpdatesButton.Add_Click({
@@ -2398,7 +2678,7 @@ $appServiceCheckUpdatesButton.Add_Click({
 
 $appServiceUpdateAllButton = New-Object System.Windows.Forms.Button
 $appServiceUpdateAllButton.Text = 'Update All'
-$appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(245, 225)
+$appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(245, 295)
 $appServiceUpdateAllButton.Size = New-Object System.Drawing.Size(100, 38)
 $tabAppService.Controls.Add($appServiceUpdateAllButton)
 $appServiceUpdateAllButton.Add_Click({
@@ -2432,7 +2712,7 @@ $appServiceUpdateAllButton.Add_Click({
 
 $appServiceRepairButton = New-Object System.Windows.Forms.Button
 $appServiceRepairButton.Text = 'Repair'
-$appServiceRepairButton.Location = New-Object System.Drawing.Point(355, 225)
+$appServiceRepairButton.Location = New-Object System.Drawing.Point(355, 295)
 $appServiceRepairButton.Size = New-Object System.Drawing.Size(90, 38)
 $tabAppService.Controls.Add($appServiceRepairButton)
 $appServiceRepairButton.Add_Click({
@@ -2458,6 +2738,10 @@ $appServiceRepairButton.Add_Click({
 
     $failed = @()
     foreach ($app in $selectedApps) {
+        if ($app.Kind -eq 'DownloadPage') {
+            $failed += "$($app.Name): aplicatie portabila sau bootabila, fara reparare gestionata de winget."
+            continue
+        }
         try {
             Invoke-AppServiceWinget `
                 -Arguments @('repair', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
@@ -2483,7 +2767,7 @@ $appServiceRepairButton.Add_Click({
 
 $appServiceUninstallButton = New-Object System.Windows.Forms.Button
 $appServiceUninstallButton.Text = 'Uninstall'
-$appServiceUninstallButton.Location = New-Object System.Drawing.Point(455, 225)
+$appServiceUninstallButton.Location = New-Object System.Drawing.Point(455, 295)
 $appServiceUninstallButton.Size = New-Object System.Drawing.Size(100, 38)
 $tabAppService.Controls.Add($appServiceUninstallButton)
 $appServiceUninstallButton.Add_Click({
@@ -2512,6 +2796,10 @@ $appServiceUninstallButton.Add_Click({
     $notTrackedByWinget = @()
     $successfullyUninstalled = @()
     foreach ($app in $selectedApps) {
+        if ($app.Kind -eq 'DownloadPage') {
+            $failed += "$($app.Name): aplicatie portabila sau bootabila, dezinstalare gestionata manual."
+            continue
+        }
         try {
             Invoke-AppServiceWinget `
                 -Arguments @('uninstall', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--disable-interactivity') `
