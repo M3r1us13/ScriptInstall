@@ -684,6 +684,7 @@ function Install-WingetPackage {
         throw 'winget nu este disponibil dupa configurarea Microsoft App Installer.'
     }
 
+
     try {
         Show-Status -Message "Se instaleaza $Name..."
 
@@ -765,6 +766,153 @@ function Install-WingetPackage {
 }
 
 
+function Get-DownloadsFolder {
+    $downloadsFolder = [Environment]::GetFolderPath(
+        [Environment+SpecialFolder]::UserProfile
+    ) | ForEach-Object { Join-Path -Path $_ -ChildPath 'Downloads' }
+
+    $registryFolder = Get-ItemProperty `
+        -Path 'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' `
+        -Name '{374DE290-123F-4565-9164-39C4925E467B}' `
+        -ErrorAction SilentlyContinue
+
+    if ($registryFolder) {
+        $resolvedFolder = [Environment]::ExpandEnvironmentVariables(
+            $registryFolder.'{374DE290-123F-4565-9164-39C4925E467B}'
+        )
+        if ($resolvedFolder) {
+            $downloadsFolder = $resolvedFolder
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $downloadsFolder)) {
+        New-Item `
+            -Path $downloadsFolder `
+            -ItemType Directory `
+            -Force `
+            -ErrorAction Stop | Out-Null
+    }
+
+    return $downloadsFolder
+}
+
+
+function Download-TemurinJre {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$JavaVersion,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+
+    try {
+        Show-Status -Message "Se cauta $Name..."
+        $apiUrl = 'https://api.adoptium.net/v3/assets/latest/{0}/hotspot?architecture=x64&heap_size=normal&image_type=jre&os=windows' -f $JavaVersion
+        $assets = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -ErrorAction Stop
+        $asset = @($assets | Where-Object {
+            $_.binary.installer.name -like '*.msi'
+        } | Select-Object -First 1)
+
+        if ($asset.Count -eq 0) {
+            throw "Nu s-a gasit un installer MSI pentru Java $JavaVersion x64."
+        }
+
+        $package = $asset[0].binary.installer
+        $downloadsFolder = Get-DownloadsFolder
+        $installerPath = Join-Path `
+            -Path $downloadsFolder `
+            -ChildPath ('Java-{0}-Temurin-x64.msi' -f $JavaVersion)
+
+        Show-Status -Message "Se descarca $Name in Downloads..."
+        Invoke-RemoteFileDownload `
+            -Url $package.link `
+            -Destination $installerPath
+
+        if ($package.checksum) {
+            $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash
+            if ($actualHash -ne $package.checksum.ToUpperInvariant()) {
+                throw 'Checksum-ul installerului Java nu corespunde publicatiei Temurin.'
+            }
+        }
+
+        Show-Status -Message "$Name a fost descarcat in Downloads."
+        $process = Start-Process `
+            -FilePath "$env:WINDIR\System32\msiexec.exe" `
+            -ArgumentList @('/i', "`"$installerPath`"") `
+            -Verb RunAs `
+            -Wait `
+            -PassThru
+
+        if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+            Show-Status -Message "Instalarea pentru $Name a esuat. Cod: $($process.ExitCode)"
+            return $false
+        }
+
+        return $true
+    }
+    catch {
+        Show-Status -Message "Descărcarea pentru $Name a esuat."
+        [System.Windows.Forms.MessageBox]::Show(
+            "Eroare la descărcarea aplicatiei ${Name}:`r`n$($_.Exception.Message)",
+            'Windows Toolkit - Eroare',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
+        return $false
+    }
+}
+
+
+function Download-JarFix {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url
+    )
+
+    $expectedHash = '3A00C5B808954E9DCA76418506EACEC9CB1CB0FD844318A896EBAE787F5EAAE2'
+
+    try {
+        $downloadsFolder = Get-DownloadsFolder
+        $jarFixPath = Join-Path -Path $downloadsFolder -ChildPath 'JarFix.exe'
+
+        Show-Status -Message 'Se descarca JarFix in Downloads...'
+        Invoke-RemoteFileDownload `
+            -Url $Url `
+            -Destination $jarFixPath
+
+        $actualHash = (Get-FileHash -LiteralPath $jarFixPath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actualHash -ne $expectedHash) {
+            throw 'Checksum-ul JarFix nu corespunde publicatiei oficiale.'
+        }
+
+        Show-Status -Message 'JarFix a fost descarcat in Downloads.'
+        $process = Start-Process `
+            -FilePath $jarFixPath `
+            -Wait `
+            -PassThru `
+            -Verb RunAs
+
+        if ($process.ExitCode -ne 0) {
+            Show-Status -Message "JarFix s-a terminat cu codul $($process.ExitCode)."
+            return $false
+        }
+
+        return $true
+    }
+    catch {
+        Show-Status -Message 'JarFix nu a putut fi descarcat sau executat.'
+        [System.Windows.Forms.MessageBox]::Show(
+            "Eroare la rularea JarFix:`r`n$($_.Exception.Message)",
+            'JarFix - Windows Toolkit',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
+        return $false
+    }
+}
+
+
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Windows Toolkit'
 $form.Size = New-Object System.Drawing.Size(620, 545)
@@ -783,22 +931,26 @@ $tabApps.Text = 'Install Apps'
 [void]$tabs.TabPages.Add($tabApps)
 
 $appList = @(
-    [PSCustomObject]@{ Name = 'Google Chrome'; Id = 'Google.Chrome'; Architecture = ''; Description = 'Browser web pentru site-uri, conturi si aplicatii online.' },
-    [PSCustomObject]@{ Name = 'Brave'; Id = 'Brave.Brave'; Architecture = ''; Description = 'Browser web axat pe confidentialitate, cu blocarea integrata a reclamelor si trackerelor.' },
-    [PSCustomObject]@{ Name = 'Adobe Acrobat Reader'; Id = 'Adobe.Acrobat.Reader.64-bit'; Architecture = ''; Description = 'Deschide, citeste, semneaza si adnoteaza documente PDF.' },
-    [PSCustomObject]@{ Name = 'TeamViewer'; Id = 'TeamViewer.TeamViewer'; Architecture = ''; Description = 'Acces si asistenta la distanta pentru conectarea la alte calculatoare. Foloseste-l doar cu persoane de incredere.' },
-    [PSCustomObject]@{ Name = 'UltraViewer'; Id = 'DucFabulous.UltraViewer'; Architecture = ''; Description = 'Aplicatie de control si asistenta la distanta pentru calculatoare Windows.' },
-    [PSCustomObject]@{ Name = 'AnyDesk'; Id = 'AnyDeskSoftwareGmbH.AnyDesk'; Architecture = ''; Description = 'Acces la distanta si suport tehnic pentru alte dispozitive. Acorda acces numai persoanelor de incredere.' },
-    [PSCustomObject]@{ Name = 'WinRAR'; Id = 'RARLab.WinRAR'; Architecture = ''; Description = 'Deschide si creeaza arhive, inclusiv RAR si ZIP.' },
-    [PSCustomObject]@{ Name = 'VLC Media Player'; Id = 'VideoLAN.VLC'; Architecture = ''; Description = 'Reda majoritatea formatelor video si audio fara pachete suplimentare de codec-uri.' },
-    [PSCustomObject]@{ Name = '7-Zip'; Id = '7zip.7zip'; Architecture = ''; Description = 'Arhiveaza si extrage fisiere, inclusiv formate 7z si ZIP.' },
-    [PSCustomObject]@{ Name = 'Spotify'; Id = 'Spotify.Spotify'; Architecture = ''; Description = 'Reda muzica, podcasturi si alte continuturi audio online.' },
-    [PSCustomObject]@{ Name = 'Notepad++'; Id = 'Notepad++.Notepad++'; Architecture = ''; Description = 'Editor de text si cod sursa cu evidentierea sintaxei si functii pentru programare.' },
-    [PSCustomObject]@{ Name = 'Java 8 x64 (Temurin / AdoptOpenJDK)'; Id = 'EclipseAdoptium.Temurin.8.JRE'; Architecture = 'x64'; Description = 'Mediu Java 8 pe 64 de biti, necesar aplicatiilor care ruleaza pe Java. Include JRE, nu unelte de dezvoltare JDK.' },
-    [PSCustomObject]@{ Name = 'Google Earth Pro'; Id = 'Google.EarthPro'; Architecture = ''; Description = 'Exploreaza globul cu imagini satelitare, harti si instrumente geografice.' },
-    [PSCustomObject]@{ Name = 'Winamp'; Id = 'Winamp.Winamp'; Architecture = ''; Description = 'Player audio pentru colectii muzicale si redare de fisiere locale.' },
-    [PSCustomObject]@{ Name = 'Malwarebytes'; Id = 'Malwarebytes.Malwarebytes'; Architecture = ''; Description = 'Scaneaza si ajuta la eliminarea malware-ului si a altor programe nedorite.' },
-    [PSCustomObject]@{ Name = 'Steam'; Id = 'Valve.Steam'; Architecture = ''; Description = 'Platforma pentru cumpararea, descarcarea si lansarea jocurilor pentru PC.' }
+    [PSCustomObject]@{ Name = 'Google Chrome'; Id = 'Google.Chrome'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web pentru site-uri, conturi si aplicatii online.' },
+    [PSCustomObject]@{ Name = 'Brave'; Id = 'Brave.Brave'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web axat pe confidentialitate, cu blocarea integrata a reclamelor si trackerelor.' },
+    [PSCustomObject]@{ Name = 'Adobe Acrobat Reader'; Id = 'Adobe.Acrobat.Reader.64-bit'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide, citeste, semneaza si adnoteaza documente PDF.' },
+    [PSCustomObject]@{ Name = 'TeamViewer'; Id = 'TeamViewer.TeamViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces si asistenta la distanta pentru conectarea la alte calculatoare. Foloseste-l doar cu persoane de incredere.' },
+    [PSCustomObject]@{ Name = 'UltraViewer'; Id = 'DucFabulous.UltraViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Aplicatie de control si asistenta la distanta pentru calculatoare Windows.' },
+    [PSCustomObject]@{ Name = 'AnyDesk'; Id = 'AnyDeskSoftwareGmbH.AnyDesk'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces la distanta si suport tehnic pentru alte dispozitive. Acorda acces numai persoanelor de incredere.' },
+    [PSCustomObject]@{ Name = 'WinRAR'; Id = 'RARLab.WinRAR'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide si creeaza arhive, inclusiv RAR si ZIP.' },
+    [PSCustomObject]@{ Name = 'VLC Media Player'; Id = 'VideoLAN.VLC'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda majoritatea formatelor video si audio fara pachete suplimentare de codec-uri.' },
+    [PSCustomObject]@{ Name = '7-Zip'; Id = '7zip.7zip'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Arhiveaza si extrage fisiere, inclusiv formate 7z si ZIP.' },
+    [PSCustomObject]@{ Name = 'Spotify'; Id = 'Spotify.Spotify'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda muzica, podcasturi si alte continuturi audio online.' },
+    [PSCustomObject]@{ Name = 'Notepad++'; Id = 'Notepad++.Notepad++'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Editor de text si cod sursa cu evidentierea sintaxei si functii pentru programare.' },
+    [PSCustomObject]@{ Name = 'Java 8 x64 (Temurin JRE)'; JavaVersion = '8'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 8 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'Java 11 x64 (Temurin JRE)'; JavaVersion = '11'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 11 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'Java 17 x64 (Temurin JRE)'; JavaVersion = '17'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 17 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'Java 21 x64 (Temurin JRE)'; JavaVersion = '21'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 21 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'JarFix'; JavaVersion = ''; Id = ''; Architecture = ''; Kind = 'JarFix'; Url = 'https://johann.loefflmann.net/downloads/jarfix.exe'; Description = 'Descarca JarFix in Downloads si repara asocierea fisierelor .jar.' },
+    [PSCustomObject]@{ Name = 'Google Earth Pro'; Id = 'Google.EarthPro'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Exploreaza globul cu imagini satelitare, harti si instrumente geografice.' },
+    [PSCustomObject]@{ Name = 'Winamp'; Id = 'Winamp.Winamp'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Player audio pentru colectii muzicale si redare de fisiere locale.' },
+    [PSCustomObject]@{ Name = 'Malwarebytes'; Id = 'Malwarebytes.Malwarebytes'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Scaneaza si ajuta la eliminarea malware-ului si a altor programe nedorite.' },
+    [PSCustomObject]@{ Name = 'Steam'; Id = 'Valve.Steam'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Platforma pentru cumpararea, descarcarea si lansarea jocurilor pentru PC.' }
 )
 
 $appToolTip = New-Object System.Windows.Forms.ToolTip
@@ -840,7 +992,7 @@ for ($i = 0; $i -lt $appList.Count; $i++) {
 $installButton = New-Object System.Windows.Forms.Button
 $installButton.Text = 'Install Selected'
 $installButton.Size = New-Object System.Drawing.Size(160, 38)
-$installButton.Location = New-Object System.Drawing.Point(205, 320)
+$installButton.Location = New-Object System.Drawing.Point(205, 350)
 $tabApps.Controls.Add($installButton)
 
 $installButton.Add_Click({
@@ -860,26 +1012,43 @@ if ($selected.Count -eq 0) {
 $installButton.Enabled = $false
 
 try {
-        try {
-            Ensure-WingetAvailable | Out-Null
-        }
-        catch {
-            Show-Status 'Nu s-a putut pregati Microsoft App Installer.'
-            [System.Windows.Forms.MessageBox]::Show(
-                $_.Exception.Message,
-                'Windows Toolkit - Eroare',
-                [System.Windows.Forms.MessageBoxButtons]::OK,
-                [System.Windows.Forms.MessageBoxIcon]::Error
-            ) | Out-Null
-            return
+        $wingetSelected = @(
+            $selected |
+                Where-Object { $_.Tag.Kind -eq 'Winget' }
+        )
+
+        if ($wingetSelected.Count -gt 0) {
+            try {
+                Ensure-WingetAvailable | Out-Null
+            }
+            catch {
+                Show-Status 'Nu s-a putut pregati Microsoft App Installer.'
+                [System.Windows.Forms.MessageBox]::Show(
+                    $_.Exception.Message,
+                    'Windows Toolkit - Eroare',
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Error
+                ) | Out-Null
+                return
+            }
         }
 
         $failedApps = @()
         foreach ($item in $selected) {
-            $installed = Install-WingetPackage `
-                -Id $item.Tag.Id `
-                -Name $item.Tag.Name `
-                -Architecture $item.Tag.Architecture
+            if ($item.Tag.Kind -eq 'JarFix') {
+                $installed = Download-JarFix -Url $item.Tag.Url
+            }
+            elseif ($item.Tag.Kind -eq 'JavaDownload') {
+                $installed = Download-TemurinJre `
+                    -JavaVersion $item.Tag.JavaVersion `
+                    -Name $item.Tag.Name
+            }
+            else {
+                $installed = Install-WingetPackage `
+                    -Id $item.Tag.Id `
+                    -Name $item.Tag.Name `
+                    -Architecture $item.Tag.Architecture
+            }
 
             if (-not $installed) {
                 $failedApps += $item.Tag.Name
@@ -2450,52 +2619,147 @@ $tabActivation = New-Object System.Windows.Forms.TabPage
 $tabActivation.Text = 'Windows / Office'
 [void]$tabs.TabPages.Add($tabActivation)
 
+$activationTitle = New-Object System.Windows.Forms.Label
+$activationTitle.Text = 'Windows & Office'
+$activationTitle.Location = New-Object System.Drawing.Point(20, 12)
+$activationTitle.Size = New-Object System.Drawing.Size(520, 26)
+$activationTitle.Font = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
+$tabActivation.Controls.Add($activationTitle)
+
 $activationInfo = New-Object System.Windows.Forms.Label
-$activationInfo.Text = 'Porneste PowerShell ca Administrator.'
-$activationInfo.Location = New-Object System.Drawing.Point(25, 25)
-$activationInfo.AutoSize = $true
+$activationInfo.Text = 'Activare si instalare • necesare drepturi de Administrator'
+$activationInfo.Location = New-Object System.Drawing.Point(21, 38)
+$activationInfo.Size = New-Object System.Drawing.Size(520, 20)
+$activationInfo.ForeColor = [System.Drawing.Color]::DimGray
 $tabActivation.Controls.Add($activationInfo)
 
+$activationCard = New-Object System.Windows.Forms.GroupBox
+$activationCard.Text = 'Activare Windows / Office'
+$activationCard.Location = New-Object System.Drawing.Point(20, 62)
+$activationCard.Size = New-Object System.Drawing.Size(545, 128)
+$activationCard.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$tabActivation.Controls.Add($activationCard)
+
 $hwidButton = New-Object System.Windows.Forms.Button
-$hwidButton.Text = '1. Activeaza Windows'
-$hwidButton.Location = New-Object System.Drawing.Point(25, 70)
-$hwidButton.Size = New-Object System.Drawing.Size(250, 40)
-$tabActivation.Controls.Add($hwidButton)
+$hwidButton.Text = 'Activeaza Windows'
+$hwidButton.Location = New-Object System.Drawing.Point(18, 28)
+$hwidButton.Size = New-Object System.Drawing.Size(245, 38)
+$hwidButton.FlatStyle = 'Flat'
+$hwidButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$activationCard.Controls.Add($hwidButton)
 
 $ohookButton = New-Object System.Windows.Forms.Button
-$ohookButton.Text = '2. Activeaza Office'
-$ohookButton.Location = New-Object System.Drawing.Point(270, 70)
-$ohookButton.Size = New-Object System.Drawing.Size(250, 40)
-$tabActivation.Controls.Add($ohookButton)
+$ohookButton.Text = 'Activeaza Office'
+$ohookButton.Location = New-Object System.Drawing.Point(282, 28)
+$ohookButton.Size = New-Object System.Drawing.Size(245, 38)
+$ohookButton.FlatStyle = 'Flat'
+$ohookButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$activationCard.Controls.Add($ohookButton)
 
 $tsforgeButton = New-Object System.Windows.Forms.Button
-$tsforgeButton.Text = '3. Activeaza Windows / Office'
-$tsforgeButton.Location = New-Object System.Drawing.Point(25, 130)
-$tsforgeButton.Size = New-Object System.Drawing.Size(250, 45)
-$tabActivation.Controls.Add($tsforgeButton)
+$tsforgeButton.Text = 'Windows + Office'
+$tsforgeButton.Location = New-Object System.Drawing.Point(18, 78)
+$tsforgeButton.Size = New-Object System.Drawing.Size(245, 38)
+$tsforgeButton.FlatStyle = 'Flat'
+$tsforgeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$activationCard.Controls.Add($tsforgeButton)
 
 $kmsButton = New-Object System.Windows.Forms.Button
-$kmsButton.Text = '4. Activare KMS - pana la 180 zile'
-$kmsButton.Location = New-Object System.Drawing.Point(270, 130)
-$kmsButton.Size = New-Object System.Drawing.Size(250, 45)
-$tabActivation.Controls.Add($kmsButton)
+$kmsButton.Text = 'Activare KMS'
+$kmsButton.Location = New-Object System.Drawing.Point(282, 78)
+$kmsButton.Size = New-Object System.Drawing.Size(245, 38)
+$kmsButton.FlatStyle = 'Flat'
+$kmsButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$activationCard.Controls.Add($kmsButton)
 
-$kmsInfo = New-Object System.Windows.Forms.Label
-$kmsInfo.Text = 'Pentru organizatii cu server KMS.'
-$kmsInfo.Location = New-Object System.Drawing.Point(270, 177)
-$kmsInfo.AutoSize = $true
-$tabActivation.Controls.Add($kmsInfo)
+$officeDownloadCard = New-Object System.Windows.Forms.GroupBox
+$officeDownloadCard.Text = 'Instalare Microsoft Office'
+$officeDownloadCard.Location = New-Object System.Drawing.Point(20, 202)
+$officeDownloadCard.Size = New-Object System.Drawing.Size(545, 126)
+$officeDownloadCard.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$tabActivation.Controls.Add($officeDownloadCard)
+
+$officeDownloadLabel = New-Object System.Windows.Forms.Label
+$officeDownloadLabel.Text = 'Alege varianta Office dorita'
+$officeDownloadLabel.Location = New-Object System.Drawing.Point(18, 24)
+$officeDownloadLabel.Size = New-Object System.Drawing.Size(500, 18)
+$officeDownloadLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$officeDownloadCard.Controls.Add($officeDownloadLabel)
+
+$officeDownloadList = @(
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise - x64'; Product = 'O365ProPlusRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise - x86'; Product = 'O365ProPlusRetail'; Platform = 'x86' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Business - x64'; Product = 'O365BusinessRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Personal - x64'; Product = 'O365PersonalRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Family - x64'; Product = 'O365HomePremRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Small Business Premium - x64'; Product = 'O365SmallBusPremRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office LTSC / 2024 Professional Plus - x64'; Product = 'ProPlus2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Professional - x64'; Product = 'Professional2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Home & Business - x64'; Product = 'HomeBusiness2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Home & Student - x64'; Product = 'HomeStudent2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Standard - x64'; Product = 'Standard2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Project 2024 Professional - x64'; Product = 'ProjectPro2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Project 2024 Standard - x64'; Product = 'ProjectStd2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Visio 2024 Professional - x64'; Product = 'VisioPro2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Visio 2024 Standard - x64'; Product = 'VisioStd2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Professional Plus - x64'; Product = 'Professional2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Professional - x64'; Product = 'Professional2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Home & Business - x64'; Product = 'HomeBusiness2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Home & Student - x64'; Product = 'HomeStudent2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Standard - x64'; Product = 'Standard2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Project 2021 Professional - x64'; Product = 'ProjectPro2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Project 2021 Standard - x64'; Product = 'ProjectStd2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Visio 2021 Professional - x64'; Product = 'VisioPro2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Visio 2021 Standard - x64'; Product = 'VisioStd2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Professional Plus - x64'; Product = 'Professional2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Professional - x64'; Product = 'Professional2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Home & Business - x64'; Product = 'HomeBusiness2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Home & Student - x64'; Product = 'HomeStudent2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Standard - x64'; Product = 'Standard2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Professional Plus - x64'; Product = 'Professional2016Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Professional - x64'; Product = 'Professional2016Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Home & Business - x64'; Product = 'HomeBusiness2016Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Home & Student - x64'; Product = 'HomeStudent2016Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Standard - x64'; Product = 'Standard2016Retail'; Platform = 'x64' }
+)
+
+$officeEditionCombo = New-Object System.Windows.Forms.ComboBox
+$officeEditionCombo.Location = New-Object System.Drawing.Point(18, 48)
+$officeEditionCombo.Size = New-Object System.Drawing.Size(365, 24)
+$officeEditionCombo.DropDownStyle = 'DropDownList'
+$officeEditionCombo.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+foreach ($officeEdition in $officeDownloadList) {
+    [void]$officeEditionCombo.Items.Add($officeEdition)
+}
+$officeEditionCombo.DisplayMember = 'Name'
+$officeEditionCombo.SelectedIndex = 0
+$officeDownloadCard.Controls.Add($officeEditionCombo)
 
 $officeDownloadButton = New-Object System.Windows.Forms.Button
-$officeDownloadButton.Text = '5. Instaleaza Microsoft 365'
-$officeDownloadButton.Location = New-Object System.Drawing.Point(25, 210)
-$officeDownloadButton.Size = New-Object System.Drawing.Size(300, 42)
-$tabActivation.Controls.Add($officeDownloadButton)
+$officeDownloadButton.Text = 'Descarca'
+$officeDownloadButton.Location = New-Object System.Drawing.Point(395, 46)
+$officeDownloadButton.Size = New-Object System.Drawing.Size(132, 30)
+$officeDownloadButton.FlatStyle = 'Flat'
+$officeDownloadButton.BackColor = [System.Drawing.Color]::FromArgb(255, 255, 255)
+$officeDownloadCard.Controls.Add($officeDownloadButton)
+
+$officeDownloadInfo = New-Object System.Windows.Forms.Label
+$officeDownloadInfo.Text = 'Installer oficial • descarcare in Downloads • activarea necesita licenta valida'
+$officeDownloadInfo.Location = New-Object System.Drawing.Point(18, 82)
+$officeDownloadInfo.Size = New-Object System.Drawing.Size(510, 24)
+$officeDownloadInfo.Font = New-Object System.Drawing.Font('Segoe UI', 8)
+$officeDownloadInfo.ForeColor = [System.Drawing.Color]::DimGray
+$officeDownloadCard.Controls.Add($officeDownloadInfo)
 
 $officeDownloadButton.Add_Click({
     $officeDownloadButton.Enabled = $false
     $installerPath = $null
     try {
+        $selectedOffice = $officeEditionCombo.SelectedItem
+        if (-not $selectedOffice) {
+            throw 'Selecteaza o editie Office.'
+        }
+
         $downloadsPath = $null
         $shellFoldersPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
         $downloadsProperty = '{374DE290-123F-4565-9164-39C4925E467B}'
@@ -2519,23 +2783,28 @@ $officeDownloadButton.Add_Click({
             throw 'Nu s-a putut determina locatia folderului Downloads.'
         }
 
-        $installerName = 'OfficeSetup_{0}.exe' -f [Guid]::NewGuid().ToString('N')
+        $installerName = 'OfficeSetup_{0}_{1}.exe' -f `
+            $selectedOffice.Product,
+            [Guid]::NewGuid().ToString('N')
         $installerPath = Join-Path -Path $downloadsPath -ChildPath $installerName
+        $officeUrl = 'https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID={0}&platform={1}&language=en-us&version=O16GA' -f `
+            $selectedOffice.Product,
+            $selectedOffice.Platform
 
         Invoke-RemoteFileDownload `
-            -Url 'https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID=O365ProPlusRetail&platform=x64&language=en-us&version=O16GA' `
+            -Url $officeUrl `
             -Destination $installerPath | Out-Null
 
-        Show-Status 'Se verifica semnatura installerului Microsoft 365...'
+        Show-Status 'Se verifica semnatura installerului Microsoft Office...'
         $signature = Get-AuthenticodeSignature -FilePath $installerPath -ErrorAction Stop
         if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
             $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
             throw 'Semnatura installerului nu este valida sau nu apartine Microsoft. Fisierul nu va fi pornit.'
         }
 
-        Show-Status 'Se porneste instalarea Microsoft 365...'
+        Show-Status "Se porneste instalarea $($selectedOffice.Name)..."
         Start-Process -FilePath $installerPath -ErrorAction Stop
-        Show-Status 'Installerul Microsoft 365 a pornit. Urmeaza pasii din fereastra Office; poate fi necesar un cont cu licenta valida.'
+        Show-Status "Installerul $($selectedOffice.Name) a pornit. Urmeaza pasii din fereastra Office."
     }
     catch {
         Show-Status 'Descarcarea sau pornirea installerului Microsoft 365 a esuat.'
