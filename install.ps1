@@ -1169,19 +1169,51 @@ function Set-WindowsTheme {
                 -ErrorAction Stop | Out-Null
         }
 
-        $refreshProcess = Start-Process `
-            -FilePath "$env:WINDIR\System32\rundll32.exe" `
-            -ArgumentList 'user32.dll,UpdatePerUserSystemParameters' `
-            -WindowStyle Hidden `
-            -Wait `
-            -PassThru `
+        $appliedSettings = Get-ItemProperty `
+            -LiteralPath $darkPath `
+            -Name 'AppsUseLightTheme', 'SystemUsesLightTheme' `
             -ErrorAction Stop
-
-        if ($refreshProcess.ExitCode -ne 0) {
-            throw "Reimprospatarea temei a esuat (cod $($refreshProcess.ExitCode))."
+        if ($appliedSettings.AppsUseLightTheme -ne $AppsUseLightTheme -or
+            $appliedSettings.SystemUsesLightTheme -ne $SystemUsesLightTheme) {
+            throw 'Windows nu a confirmat valorile temei in registru.'
         }
 
-        Show-Status "Tema $ThemeName a fost aplicata."
+        if ($null -eq ('WindowsToolkitThemeRefresh' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class WindowsToolkitThemeRefresh
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint msg,
+        UIntPtr wParam,
+        string lParam,
+        uint flags,
+        uint timeout,
+        out UIntPtr result);
+}
+'@ -ErrorAction Stop
+        }
+
+        $messageResult = [UIntPtr]::Zero
+        $broadcastResult = [WindowsToolkitThemeRefresh]::SendMessageTimeout(
+            [IntPtr]0xffff,
+            0x001A,
+            [UIntPtr]::Zero,
+            'ImmersiveColorSet',
+            0x0002,
+            5000,
+            [ref]$messageResult
+        )
+        if ($broadcastResult -eq [IntPtr]::Zero) {
+            $nativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            throw "Windows nu a propagat schimbarea temei (cod $nativeError)."
+        }
+
+        Show-Status "Tema $ThemeName a fost aplicata. Redeschide aplicatiile care nu si-au actualizat aspectul."
     }
     catch {
         Show-Status "Aplicarea temei $ThemeName a esuat."
@@ -1198,8 +1230,6 @@ $darkThemeButton = New-Object System.Windows.Forms.Button
 $darkThemeButton.Text = 'Dark - tot'
 $darkThemeButton.Location = New-Object System.Drawing.Point(10, 25)
 $darkThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$darkThemeButton.FlatStyle = 'Flat'
-$darkThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
 $themeGroup.Controls.Add($darkThemeButton)
 $darkThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Dark' -AppsUseLightTheme 0 -SystemUsesLightTheme 0
@@ -1209,8 +1239,6 @@ $lightThemeButton = New-Object System.Windows.Forms.Button
 $lightThemeButton.Text = 'Light - tot'
 $lightThemeButton.Location = New-Object System.Drawing.Point(275, 25)
 $lightThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$lightThemeButton.FlatStyle = 'Flat'
-$lightThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
 $themeGroup.Controls.Add($lightThemeButton)
 $lightThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Light' -AppsUseLightTheme 1 -SystemUsesLightTheme 1
@@ -1220,8 +1248,6 @@ $darkAppsThemeButton = New-Object System.Windows.Forms.Button
 $darkAppsThemeButton.Text = 'Dark apps / Light Windows'
 $darkAppsThemeButton.Location = New-Object System.Drawing.Point(10, 64)
 $darkAppsThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$darkAppsThemeButton.FlatStyle = 'Flat'
-$darkAppsThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
 $themeGroup.Controls.Add($darkAppsThemeButton)
 $darkAppsThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Dark apps / Light Windows' -AppsUseLightTheme 0 -SystemUsesLightTheme 1
@@ -1231,8 +1257,6 @@ $darkSystemThemeButton = New-Object System.Windows.Forms.Button
 $darkSystemThemeButton.Text = 'Light apps / Dark Windows'
 $darkSystemThemeButton.Location = New-Object System.Drawing.Point(275, 64)
 $darkSystemThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$darkSystemThemeButton.FlatStyle = 'Flat'
-$darkSystemThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
 $themeGroup.Controls.Add($darkSystemThemeButton)
 $darkSystemThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Light apps / Dark Windows' -AppsUseLightTheme 1 -SystemUsesLightTheme 0
