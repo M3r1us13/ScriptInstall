@@ -2799,6 +2799,47 @@ function Test-AppServiceWingetOutputContainsId {
     return $false
 }
 
+function Get-ServiceAppWingetPackageCleanupCandidates {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$App
+    )
+
+    if ([string]::IsNullOrWhiteSpace($App.Id) -or
+        [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        return @()
+    }
+
+    $packagesRoot = Join-Path `
+        -Path $env:LOCALAPPDATA `
+        -ChildPath 'Microsoft\WinGet\Packages'
+    if (-not (Test-Path -LiteralPath $packagesRoot -PathType Container)) {
+        return @()
+    }
+
+    $packagePrefix = $App.Id + '_'
+    $candidates = @()
+    foreach ($directory in (Get-ChildItem -LiteralPath $packagesRoot -Directory -Force -ErrorAction Stop)) {
+        if (-not $directory.Name.StartsWith(
+            $packagePrefix,
+            [System.StringComparison]::OrdinalIgnoreCase
+        )) {
+            continue
+        }
+        if (($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            continue
+        }
+
+        $candidates += [PSCustomObject]@{
+            AppName = $App.Name
+            Kind = 'WinGet package'
+            Path = $directory.FullName
+        }
+    }
+
+    return @($candidates | Sort-Object Path -Unique)
+}
+
 function Get-AppServiceWingetSnapshot {
     $installedQuery = Invoke-AppServiceWingetQuery `
         -Arguments @('list', '--accept-source-agreements', '--disable-interactivity') `
@@ -2828,6 +2869,12 @@ function Remove-ServiceAppRemnants {
         $failures += "Folderele pentru $($App.Name): $($_.Exception.Message)"
     }
     try {
+        $candidates += @(Get-ServiceAppWingetPackageCleanupCandidates -App $App)
+    }
+    catch {
+        $failures += "Pachetul WinGet pentru $($App.Name): $($_.Exception.Message)"
+    }
+    try {
         $candidates += @(Get-ServiceAppRegistryCleanupCandidates -App $App)
     }
     catch {
@@ -2847,7 +2894,7 @@ function Remove-ServiceAppRemnants {
         }
 
         try {
-            if ($candidate.Kind -eq 'Folder' -and
+            if ($candidate.Kind -in @('Folder', 'WinGet package') -and
                 -not (Test-ServiceAppCleanupFolderSafe -Path $candidate.Path)) {
                 throw 'Folderul contine un junction sau link simbolic; stergerea recursiva a fost oprita.'
             }
@@ -3074,7 +3121,12 @@ $appServiceCheckUpdatesButton.Add_Click({
             $snapshot = Get-AppServiceWingetSnapshot
             foreach ($app in $wingetApps) {
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
-                    $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
+                    if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
+                        $results += "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
+                    }
+                    else {
+                        $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
+                    }
                 }
                 elseif (Test-AppServiceWingetOutputContainsId -Output $snapshot.UpgradeOutput -Id $app.Id) {
                     $results += "$($app.Name): exista o actualizare."
@@ -3148,7 +3200,12 @@ $appServiceUpdateAllButton.Add_Click({
             $snapshot = Get-AppServiceWingetSnapshot
             foreach ($app in $wingetApps) {
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
-                    $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
+                    if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
+                        $results += "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
+                    }
+                    else {
+                        $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
+                    }
                     continue
                 }
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.UpgradeOutput -Id $app.Id)) {
@@ -3237,6 +3294,12 @@ $appServiceRepairButton.Add_Click({
                 $results += "$($app.Name): manual/bootabila; repararea nu este gestionata de winget."
                 continue
             }
+            if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
+                $message = "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
+                $failed += $message
+                $results += $message
+                continue
+            }
             try {
                 $exitCode = Invoke-AppServiceWinget `
                     -Arguments @('repair', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
@@ -3313,6 +3376,7 @@ $appServiceUninstallButton.Add_Click({
         $failed = @()
         $notInstalled = @()
         $uninstalledApps = @()
+        $cleanedOrphanApps = @()
 
         foreach ($app in $selectedApps) {
             if ($app.Kind -eq 'DownloadPage') {
@@ -3328,8 +3392,25 @@ $appServiceUninstallButton.Add_Click({
             }
             catch {
                 if ($_.Exception.Message -match '-1978335212|0x8A150014|No installed package found') {
-                    $notInstalled += $app.Name
-                    $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget; nu s-au sters fisiere."
+                    $packageFolders = @(Get-ServiceAppWingetPackageCleanupCandidates -App $app)
+                    if ($packageFolders.Count -gt 0) {
+                        $cleanup = Remove-ServiceAppRemnants -App $app
+                        if ($cleanup.Failures.Count -gt 0) {
+                            foreach ($failure in $cleanup.Failures) {
+                                $failed += $failure
+                                $results += $failure
+                            }
+                            $results += "$($app.Name): winget nu a recunoscut aplicatia; s-au gasit urme in folderul exact al pachetului, dar curatarea a avut erori."
+                        }
+                        else {
+                            $cleanedOrphanApps += $app.Name
+                            $results += "$($app.Name): winget nu a recunoscut aplicatia, dar folderul exact al pachetului si urmele cunoscute au fost curatate."
+                        }
+                    }
+                    else {
+                        $notInstalled += $app.Name
+                        $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget; nu s-au sters fisiere."
+                    }
                 }
                 else {
                     $message = "$($app.Name): dezinstalarea a esuat. $($_.Exception.Message)"
@@ -3356,7 +3437,7 @@ $appServiceUninstallButton.Add_Click({
             }
         }
 
-        Show-Status "Uninstall: $($uninstalledApps.Count) dezinstalate, $($notInstalled.Count) negasite, $($failed.Count) erori."
+        Show-Status "Uninstall: $($uninstalledApps.Count) dezinstalate, $($cleanedOrphanApps.Count) pachete orfane curatate, $($notInstalled.Count) negasite, $($failed.Count) erori."
         [System.Windows.Forms.MessageBox]::Show(
             ($results -join [Environment]::NewLine),
             'App Service - Rezultatul dezinstalarii',
