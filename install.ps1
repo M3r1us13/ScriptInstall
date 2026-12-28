@@ -947,14 +947,14 @@ function Download-JarFix {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Windows Toolkit'
-$form.Size = New-Object System.Drawing.Size(620, 585)
+$form.Size = New-Object System.Drawing.Size(620, 635)
 $form.StartPosition = 'CenterScreen'
 $form.MaximizeBox = $false
 $form.FormBorderStyle = 'FixedSingle'
 
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Location = New-Object System.Drawing.Point(10, 10)
-$tabs.Size = New-Object System.Drawing.Size(585, 490)
+$tabs.Size = New-Object System.Drawing.Size(585, 540)
 $form.Controls.Add($tabs)
 
 # 1. Install Apps
@@ -1127,45 +1127,25 @@ $tabPerformance.AutoScroll = $true
 # Tema Windows
 # ==================================================
 
-$themeLabel = New-Object System.Windows.Forms.Label
-$themeLabel.Text = 'Alege tema pentru Windows si aplicatii:'
-$themeLabel.Location = New-Object System.Drawing.Point(25, 305)
-$themeLabel.AutoSize = $true
-$tabPerformance.Controls.Add($themeLabel)
+$themeGroup = New-Object System.Windows.Forms.GroupBox
+$themeGroup.Text = 'Tema Windows si aplicatii'
+$themeGroup.Location = New-Object System.Drawing.Point(20, 305)
+$themeGroup.Size = New-Object System.Drawing.Size(545, 110)
+$tabPerformance.Controls.Add($themeGroup)
 
-$themeModes = @(
-    [PSCustomObject]@{ Name = 'Dark (Windows + aplicatii)'; AppsUseLightTheme = 0; SystemUsesLightTheme = 0 },
-    [PSCustomObject]@{ Name = 'Light (Windows + aplicatii)'; AppsUseLightTheme = 1; SystemUsesLightTheme = 1 },
-    [PSCustomObject]@{ Name = 'Dark apps / Light Windows'; AppsUseLightTheme = 0; SystemUsesLightTheme = 1 },
-    [PSCustomObject]@{ Name = 'Light apps / Dark Windows'; AppsUseLightTheme = 1; SystemUsesLightTheme = 0 }
-)
+function Set-WindowsTheme {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ThemeName,
 
-$themeModeCombo = New-Object System.Windows.Forms.ComboBox
-$themeModeCombo.Location = New-Object System.Drawing.Point(25, 330)
-$themeModeCombo.Size = New-Object System.Drawing.Size(310, 28)
-$themeModeCombo.DropDownStyle = 'DropDownList'
-foreach ($themeMode in $themeModes) {
-    [void]$themeModeCombo.Items.Add($themeMode)
-}
-$themeModeCombo.DisplayMember = 'Name'
-$themeModeCombo.SelectedIndex = -1
-$tabPerformance.Controls.Add($themeModeCombo)
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 1)]
+        [int]$AppsUseLightTheme,
 
-$darkButton = New-Object System.Windows.Forms.Button
-$darkButton.Text = 'Aplica tema'
-$darkButton.Location = New-Object System.Drawing.Point(350, 328)
-$darkButton.Size = New-Object System.Drawing.Size(140, 35)
-$tabPerformance.Controls.Add($darkButton)
-
-$darkButton.Add_Click({
-    $selectedTheme = $themeModeCombo.SelectedItem
-    if (-not $selectedTheme) {
-        [System.Windows.Forms.MessageBox]::Show(
-            'Selecteaza o tema inainte sa o aplici.',
-            'Windows Toolkit'
-        ) | Out-Null
-        return
-    }
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 1)]
+        [int]$SystemUsesLightTheme
+    )
 
     try {
         $darkPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -1175,12 +1155,16 @@ $darkButton.Add_Click({
             -Force `
             -ErrorAction Stop | Out-Null
 
-        foreach ($setting in @('AppsUseLightTheme', 'SystemUsesLightTheme')) {
+        $themeSettings = @{
+            AppsUseLightTheme    = $AppsUseLightTheme
+            SystemUsesLightTheme = $SystemUsesLightTheme
+        }
+        foreach ($setting in $themeSettings.Keys) {
             New-ItemProperty `
                 -Path $darkPath `
                 -Name $setting `
                 -PropertyType DWord `
-                -Value ([int]$selectedTheme.$setting) `
+                -Value $themeSettings[$setting] `
                 -Force `
                 -ErrorAction Stop | Out-Null
         }
@@ -1197,11 +1181,10 @@ $darkButton.Add_Click({
             throw "Reimprospatarea temei a esuat (cod $($refreshProcess.ExitCode))."
         }
 
-        Show-Status "Tema $($selectedTheme.Name) a fost aplicata."
+        Show-Status "Tema $ThemeName a fost aplicata."
     }
     catch {
-        Show-Status 'Aplicarea temei Windows a esuat.'
-
+        Show-Status "Aplicarea temei $ThemeName a esuat."
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
             'Windows Toolkit - Eroare',
@@ -1209,6 +1192,50 @@ $darkButton.Add_Click({
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
     }
+}
+
+$darkThemeButton = New-Object System.Windows.Forms.Button
+$darkThemeButton.Text = 'Dark - tot'
+$darkThemeButton.Location = New-Object System.Drawing.Point(10, 25)
+$darkThemeButton.Size = New-Object System.Drawing.Size(250, 32)
+$darkThemeButton.FlatStyle = 'Flat'
+$darkThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$themeGroup.Controls.Add($darkThemeButton)
+$darkThemeButton.Add_Click({
+    Set-WindowsTheme -ThemeName 'Dark' -AppsUseLightTheme 0 -SystemUsesLightTheme 0
+})
+
+$lightThemeButton = New-Object System.Windows.Forms.Button
+$lightThemeButton.Text = 'Light - tot'
+$lightThemeButton.Location = New-Object System.Drawing.Point(275, 25)
+$lightThemeButton.Size = New-Object System.Drawing.Size(250, 32)
+$lightThemeButton.FlatStyle = 'Flat'
+$lightThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$themeGroup.Controls.Add($lightThemeButton)
+$lightThemeButton.Add_Click({
+    Set-WindowsTheme -ThemeName 'Light' -AppsUseLightTheme 1 -SystemUsesLightTheme 1
+})
+
+$darkAppsThemeButton = New-Object System.Windows.Forms.Button
+$darkAppsThemeButton.Text = 'Dark apps / Light Windows'
+$darkAppsThemeButton.Location = New-Object System.Drawing.Point(10, 64)
+$darkAppsThemeButton.Size = New-Object System.Drawing.Size(250, 32)
+$darkAppsThemeButton.FlatStyle = 'Flat'
+$darkAppsThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$themeGroup.Controls.Add($darkAppsThemeButton)
+$darkAppsThemeButton.Add_Click({
+    Set-WindowsTheme -ThemeName 'Dark apps / Light Windows' -AppsUseLightTheme 0 -SystemUsesLightTheme 1
+})
+
+$darkSystemThemeButton = New-Object System.Windows.Forms.Button
+$darkSystemThemeButton.Text = 'Light apps / Dark Windows'
+$darkSystemThemeButton.Location = New-Object System.Drawing.Point(275, 64)
+$darkSystemThemeButton.Size = New-Object System.Drawing.Size(250, 32)
+$darkSystemThemeButton.FlatStyle = 'Flat'
+$darkSystemThemeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$themeGroup.Controls.Add($darkSystemThemeButton)
+$darkSystemThemeButton.Add_Click({
+    Set-WindowsTheme -ThemeName 'Light apps / Dark Windows' -AppsUseLightTheme 1 -SystemUsesLightTheme 0
 })
 
 # ==============================
@@ -1222,7 +1249,7 @@ $windowsBuild = 0
 
 $oldMenuLabel = New-Object System.Windows.Forms.Label
 $oldMenuLabel.Text = 'Windows 11 context menu:'
-$oldMenuLabel.Location = New-Object System.Drawing.Point(25, 370)
+$oldMenuLabel.Location = New-Object System.Drawing.Point(25, 425)
 $oldMenuLabel.AutoSize = $true
 $tabPerformance.Controls.Add($oldMenuLabel)
 
@@ -1233,7 +1260,7 @@ $oldMenuInfoLabel.Text = if ($windowsBuild -ge 22000) {
 else {
     'Optiunile sunt doar pentru Windows 11; Windows 10 foloseste deja meniul clasic.'
 }
-$oldMenuInfoLabel.Location = New-Object System.Drawing.Point(25, 390)
+$oldMenuInfoLabel.Location = New-Object System.Drawing.Point(25, 445)
 $oldMenuInfoLabel.AutoSize = $true
 $tabPerformance.Controls.Add($oldMenuInfoLabel)
 
@@ -1380,7 +1407,7 @@ function Set-Windows11ContextMenu {
 
 $oldMenuButton = New-Object System.Windows.Forms.Button
 $oldMenuButton.Text = 'Activeaza meniul clasic'
-$oldMenuButton.Location = New-Object System.Drawing.Point(25, 415)
+$oldMenuButton.Location = New-Object System.Drawing.Point(25, 465)
 $oldMenuButton.Size = New-Object System.Drawing.Size(165, 38)
 $oldMenuButton.Enabled = $windowsBuild -ge 22000
 $tabPerformance.Controls.Add($oldMenuButton)
@@ -1427,7 +1454,7 @@ $oldMenuButton.Add_Click({
 
 $restoreMenuButton = New-Object System.Windows.Forms.Button
 $restoreMenuButton.Text = 'Meniu nou Windows 11'
-$restoreMenuButton.Location = New-Object System.Drawing.Point(190, 415)
+$restoreMenuButton.Location = New-Object System.Drawing.Point(190, 465)
 $restoreMenuButton.Size = New-Object System.Drawing.Size(175, 38)
 $restoreMenuButton.Enabled = $windowsBuild -ge 22000
 $tabPerformance.Controls.Add($restoreMenuButton)
@@ -3789,7 +3816,7 @@ $officeDownloadButton.Add_Click({
 
 $script:statusLabel = New-Object System.Windows.Forms.Label
 $script:statusLabel.Text = 'Ready'
-$script:statusLabel.Location = New-Object System.Drawing.Point(15, 510)
+$script:statusLabel.Location = New-Object System.Drawing.Point(15, 560)
 $script:statusLabel.Size = New-Object System.Drawing.Size(570, 25)
 $form.Controls.Add($script:statusLabel)
 
