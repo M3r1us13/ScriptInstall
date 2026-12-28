@@ -3539,18 +3539,28 @@ $officeDownloadLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $officeDownloadCard.Controls.Add($officeDownloadLabel)
 
 $officeDownloadList = @(
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise - x64'; Product = 'O365ProPlusRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise - x86'; Product = 'O365ProPlusRetail'; Platform = 'x86' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Business - x64'; Product = 'O365BusinessRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Personal - x64'; Product = 'O365PersonalRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Family - x64'; Product = 'O365HomePremRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Small Business Premium - x64'; Product = 'O365SmallBusPremRetail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Professional Plus - x64 (Retail)'; Product = 'ProPlus2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Professional - x64'; Product = 'Professional2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office Home & Business 2024 - x64'; Product = 'HomeBusiness2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office Home 2024 - x64'; Product = 'Home2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Home & Business - x64'; Product = 'HomeBusiness2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Home & Student - x64'; Product = 'HomeStudent2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2024 Professional - x64'; Product = 'ProjectPro2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2024 Standard - x64'; Product = 'ProjectStd2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Visio 2024 Professional - x64'; Product = 'VisioPro2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Visio 2024 Standard - x64'; Product = 'VisioStd2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise (fara Teams) - x64'; Product = 'O365ProPlusEEANoTeamsRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise (fara Teams) - x86'; Product = 'O365ProPlusEEANoTeamsRetail'; Platform = 'x86' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Business Standard - x64'; Product = 'O365BusinessRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Family - x64'; Product = 'O365HomePremRetail'; Platform = 'x64' }
+    [PSCustomObject]@{ Name = 'Office 2021 Professional Plus - x64'; Product = 'ProPlus2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Professional - x64'; Product = 'Professional2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Home & Business - x64'; Product = 'HomeBusiness2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Home & Student - x64'; Product = 'HomeStudent2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Project 2021 Professional - x64'; Product = 'ProjectPro2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Project 2021 Standard - x64'; Product = 'ProjectStd2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Professional Plus - x64'; Product = 'ProPlus2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Professional - x64'; Product = 'Professional2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Home & Business - x64'; Product = 'HomeBusiness2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Home & Student - x64'; Product = 'HomeStudent2019Retail'; Platform = 'x64' }
 )
 
 function New-OfficeInstallConfiguration {
@@ -3579,10 +3589,13 @@ function New-OfficeInstallConfiguration {
     if ($Edition.Product -notmatch '^[A-Za-z0-9]+$') {
         throw 'ID-ul produsului Office contine caractere neasteptate.'
     }
+    if (@('PerpetualVL2021', 'PerpetualVL2024') -notcontains $Edition.Channel) {
+        throw "Canalul de instalare Office nu este acceptat: $($Edition.Channel)."
+    }
 
     [xml]$configuration = @"
 <Configuration>
-  <Add OfficeClientEdition="$officeClientEdition">
+  <Add OfficeClientEdition="$officeClientEdition" Channel="$($Edition.Channel)">
     <Product ID="$($Edition.Product)">
       <Language ID="MatchOS" />
     </Product>
@@ -3736,10 +3749,10 @@ foreach ($officeEdition in $officeDownloadList) {
 }
 $officeEditionCombo.DisplayMember = 'Name'
 $defaultOfficeEdition = $officeDownloadList |
-    Where-Object { $_.Product -eq 'ProPlus2024Retail' -and $_.Platform -eq 'x64' } |
+    Where-Object { $_.Product -eq 'ProPlus2024Volume' -and $_.Platform -eq 'x64' } |
     Select-Object -First 1
 if ($null -eq $defaultOfficeEdition) {
-    throw 'Editia implicita Office 2024 Professional Plus nu este disponibila in lista.'
+    throw 'Editia implicita Office LTSC 2024 Professional Plus Volume nu este disponibila in lista.'
 }
 $officeEditionCombo.SelectedItem = $defaultOfficeEdition
 $officeDownloadCard.Controls.Add($officeEditionCombo)
@@ -3753,7 +3766,7 @@ $officeDownloadButton.BackColor = [System.Drawing.Color]::FromArgb(255, 255, 255
 $officeDownloadCard.Controls.Add($officeDownloadButton)
 
 $officeDownloadInfo = New-Object System.Windows.Forms.Label
-$officeDownloadInfo.Text = 'Instalare oficiala prin ODT • Office 2024 Professional Plus implicit • necesita licenta valida'
+$officeDownloadInfo.Text = 'Volume (fara Retail) • Office LTSC 2024 Professional Plus implicit • suport 2021 incheiat 14.10.2026'
 $officeDownloadInfo.Location = New-Object System.Drawing.Point(18, 82)
 $officeDownloadInfo.Size = New-Object System.Drawing.Size(510, 24)
 $officeDownloadInfo.Font = New-Object System.Drawing.Font('Segoe UI', 8)
@@ -3771,7 +3784,7 @@ $officeDownloadButton.Add_Click({
     }
 
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
-        "Se va instala $($selectedOffice.Name). Operatiunea poate dura si poate modifica o editie Click-to-Run existenta. Ai nevoie de licenta potrivita pentru activare. Continui?",
+        "Se va instala $($selectedOffice.Name). Operatiunea poate dura si poate modifica o editie Click-to-Run existenta. Este necesara o licenta Volume valida pentru activare. Continui?",
         'Confirma instalarea Microsoft Office',
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question,
