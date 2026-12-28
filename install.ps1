@@ -572,6 +572,12 @@ function Ensure-WingetAvailable {
         return $wingetCommand.Source
     }
 
+    $minimumWindowsVersion = [version]'10.0.17763'
+    $currentWindowsVersion = [Environment]::OSVersion.Version
+    if ($currentWindowsVersion -lt $minimumWindowsVersion) {
+        throw "Microsoft App Installer (winget) necesita Windows 10 versiunea 1809 (build 17763) sau mai nou. Acest PC ruleaza Windows build $($currentWindowsVersion.Build)."
+    }
+
     $installerPath = Join-Path `
         -Path ([System.IO.Path]::GetTempPath()) `
         -ChildPath ('WindowsToolkit-AppInstaller_{0}.msixbundle' -f [Guid]::NewGuid().ToString('N'))
@@ -944,7 +950,7 @@ $appList = @(
     [PSCustomObject]@{ Name = 'Adobe Acrobat Reader'; Id = 'Adobe.Acrobat.Reader.64-bit'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide, citeste, semneaza si adnoteaza documente PDF.' },
     [PSCustomObject]@{ Name = 'TeamViewer'; Id = 'TeamViewer.TeamViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces si asistenta la distanta pentru conectarea la alte calculatoare. Foloseste-l doar cu persoane de incredere.' },
     [PSCustomObject]@{ Name = 'UltraViewer'; Id = 'DucFabulous.UltraViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Aplicatie de control si asistenta la distanta pentru calculatoare Windows.' },
-    [PSCustomObject]@{ Name = 'AnyDesk'; Id = 'AnyDeskSoftwareGmbH.AnyDesk'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces la distanta si suport tehnic pentru alte dispozitive. Acorda acces numai persoanelor de incredere.' },
+    [PSCustomObject]@{ Name = 'AnyDesk'; Id = 'AnyDesk.AnyDesk'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces la distanta si suport tehnic pentru alte dispozitive. Acorda acces numai persoanelor de incredere.' },
     [PSCustomObject]@{ Name = 'WinRAR'; Id = 'RARLab.WinRAR'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide si creeaza arhive, inclusiv RAR si ZIP.' },
     [PSCustomObject]@{ Name = 'VLC Media Player'; Id = 'VideoLAN.VLC'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda majoritatea formatelor video si audio fara pachete suplimentare de codec-uri.' },
     [PSCustomObject]@{ Name = '7-Zip'; Id = '7zip.7zip'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Arhiveaza si extrage fisiere, inclusiv formate 7z si ZIP.' },
@@ -958,7 +964,8 @@ $appList = @(
     [PSCustomObject]@{ Name = 'Google Earth Pro'; Id = 'Google.EarthPro'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Exploreaza globul cu imagini satelitare, harti si instrumente geografice.' },
     [PSCustomObject]@{ Name = 'Winamp'; Id = 'Winamp.Winamp'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Player audio pentru colectii muzicale si redare de fisiere locale.' },
     [PSCustomObject]@{ Name = 'Malwarebytes'; Id = 'Malwarebytes.Malwarebytes'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Scaneaza si ajuta la eliminarea malware-ului si a altor programe nedorite.' },
-    [PSCustomObject]@{ Name = 'Steam'; Id = 'Valve.Steam'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Platforma pentru cumpararea, descarcarea si lansarea jocurilor pentru PC.' }
+    [PSCustomObject]@{ Name = 'Steam'; Id = 'Valve.Steam'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Platforma pentru cumpararea, descarcarea si lansarea jocurilor pentru PC.' },
+    [PSCustomObject]@{ Name = 'Microsoft App Installer (winget)'; Id = ''; Architecture = ''; Kind = 'AppInstaller'; Url = ''; Description = 'Instaleaza sau configureaza managerul oficial winget necesar pentru instalarea aplicatiilor. Necesita Windows 10 versiunea 1809 (build 17763) sau mai nou.' }
 )
 
 $appToolTip = New-Object System.Windows.Forms.ToolTip
@@ -1024,8 +1031,12 @@ try {
             $selected |
                 Where-Object { $_.Tag.Kind -eq 'Winget' }
         )
+        $appInstallerSelected = @(
+            $selected |
+                Where-Object { $_.Tag.Kind -eq 'AppInstaller' }
+        )
 
-        if ($wingetSelected.Count -gt 0) {
+        if ($wingetSelected.Count -gt 0 -or $appInstallerSelected.Count -gt 0) {
             try {
                 Ensure-WingetAvailable | Out-Null
             }
@@ -1043,7 +1054,11 @@ try {
 
         $failedApps = @()
         foreach ($item in $selected) {
-            if ($item.Tag.Kind -eq 'JarFix') {
+            if ($item.Tag.Kind -eq 'AppInstaller') {
+                Show-Status -Message 'Microsoft App Installer (winget) este disponibil.'
+                $installed = $true
+            }
+            elseif ($item.Tag.Kind -eq 'JarFix') {
                 $installed = Download-JarFix -Url $item.Tag.Url
             }
             elseif ($item.Tag.Kind -eq 'JavaDownload') {
@@ -2421,7 +2436,7 @@ foreach ($groupDefinition in $serviceActionGroups) {
             $selectedAction = $buttonAction
             if ($selectedAction.CommandScript) {
                 Start-ServiceCheck `
-                    -Title $selectedAction.Title `
+                    -Title $selectedAction.Title `  
                     -CommandScript $selectedAction.CommandScript `
                     -Confirmation $selectedAction.Confirmation `
                     -RequiresAdministrator $selectedAction.RequiresAdministrator
@@ -2463,7 +2478,7 @@ $serviceAppList = @(
     [PSCustomObject]@{ Name = 'CrystalDiskInfo'; Id = 'CrystalDewWorld.CrystalDiskInfo'; Architecture = ''; CleanupPaths = @('CrystalDiskInfo', 'Crystal Dew World\CrystalDiskInfo'); Description = 'Afiseaza starea de sanatate, temperatura si informatiile SMART ale HDD-urilor si SSD-urilor.' },
     [PSCustomObject]@{ Name = 'HWiNFO'; Id = 'REALiX.HWiNFO'; Architecture = ''; CleanupPaths = @('HWiNFO64', 'HWiNFO'); Description = 'Afiseaza informatii detaliate despre componente si senzori, inclusiv temperaturi, tensiuni si turatii.' },
     [PSCustomObject]@{ Name = 'CPU-Z'; Id = 'CPUID.CPU-Z'; Architecture = ''; CleanupPaths = @('CPU-Z', 'CPUID\CPU-Z'); Description = 'Identifica procesorul, placa de baza si memoria RAM; poate afisa frecvente si temporizari.' },
-    [PSCustomObject]@{ Name = 'GPU-Z'; Id = 'TechPowerUp.GPU-Z'; Architecture = ''; CleanupPaths = @('GPU-Z', 'TechPowerUp\GPU-Z'); Description = 'Afiseaza modelul placii video, memoria, frecventele si datele senzorilor GPU.' },
+    [PSCustomObject]@{ Name = 'GPU-Z'; Id = ''; Architecture = ''; CleanupPaths = @('GPU-Z', 'TechPowerUp\GPU-Z'); Kind = 'DownloadPage'; Url = 'https://www.techpowerup.com/download/techpowerup-gpu-z/'; Description = 'Pagina oficiala de descarcare GPU-Z. Linkul automat din winget nu mai functioneaza; descarca versiunea curenta de pe pagina oficiala.' },
     [PSCustomObject]@{ Name = 'CrystalDiskMark'; Id = 'CrystalDewWorld.CrystalDiskMark'; Architecture = ''; CleanupPaths = @('CrystalDiskMark', 'Crystal Dew World\CrystalDiskMark'); Description = 'Masuratori de viteza pentru HDD-uri si SSD-uri. Testele pot solicita discul; evita-le pe dispozitive cu probleme sau date nesalvate.' },
     [PSCustomObject]@{ Name = 'Rufus'; Id = 'Rufus.Rufus'; Architecture = ''; CleanupPaths = @('Rufus'); Description = 'Creeaza stick-uri USB bootabile pentru instalarea sau recuperarea sistemelor. Scrierea imaginii sterge continutul stick-ului selectat.' },
     [PSCustomObject]@{ Name = 'Everything'; Id = 'voidtools.Everything'; Architecture = ''; CleanupPaths = @('Everything', 'voidtools\Everything'); Description = 'Cauta rapid fisiere si foldere dupa nume pe volumele NTFS indexate.' },
@@ -2478,7 +2493,7 @@ $serviceAppList = @(
     [PSCustomObject]@{ Name = 'Process Explorer'; Id = 'Microsoft.Sysinternals.ProcessExplorer'; Architecture = ''; CleanupPaths = @('Process Explorer'); Kind = 'Winget'; Url = ''; Description = 'Monitorizeaza procesele si identificarea DLL-urilor, handle-urilor si resurselor blocate.' },
     [PSCustomObject]@{ Name = 'Malwarebytes AdwCleaner'; Id = 'Malwarebytes.AdwCleaner'; Architecture = ''; CleanupPaths = @('AdwCleaner', 'Malwarebytes\AdwCleaner'); Kind = 'Winget'; Url = ''; Description = 'Scaneaza si indeparteaza adware-ul, bloatware-ul si programele nedorite din sistem.' },
     [PSCustomObject]@{ Name = 'Snappy Driver Installer'; Id = 'samlab-ws.SnappyDriverInstaller'; Architecture = ''; CleanupPaths = @('Snappy Driver Installer', 'SDI'); Kind = 'Winget'; Url = ''; Description = 'Descarca driverele lipsa sau depasite si le poate instala si fara o conexiune permanenta la internet.' },
-    [PSCustomObject]@{ Name = 'Ultimate Windows Tweaker'; Id = ''; Architecture = ''; CleanupPaths = @('Ultimate Windows Tweaker'); Kind = 'DownloadPage'; Url = 'https://www.thewindowsclub.com/ultimate-windows-tweaker-5-for-windows-11'; Description = 'Setari si optimizari rapide pentru Windows 11, pachetul este portabil si nu necesita instalare.' },
+    [PSCustomObject]@{ Name = 'Ultimate Windows Tweaker'; Id = ''; Architecture = ''; CleanupPaths = @('Ultimate Windows Tweaker'); Kind = 'DownloadPage'; Url = 'https://www.thewindowsclub.com/downloads/UWT5.zip'; Description = 'Pachet ZIP portabil descarcat direct de la publicatia oficiala; nu necesita instalare. Creeaza un punct de restaurare inainte de a aplica modificari.' },
     [PSCustomObject]@{ Name = 'Rescuezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Rescuezilla'); Kind = 'DownloadPage'; Url = 'https://rescuezilla.com/download.html'; Description = 'Imagine bootabila pentru backup, clonare de discuri si recuperare de date. Se ruleaza de pe un stick USB.' },
     [PSCustomObject]@{ Name = 'Clonezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Clonezilla'); Kind = 'DownloadPage'; Url = 'https://clonezilla.org/downloads.php'; Description = 'Clonare open-source pe parti utilizate sau sector cu sector, cu interfață text. Se ruleaza de pe USB/CD.' }
 )
@@ -2569,14 +2584,11 @@ function Invoke-AppServiceWinget {
         [string]$Operation
     )
 
-    $wingetCommand = Get-Command -Name 'winget.exe' -ErrorAction SilentlyContinue
-    if ($null -eq $wingetCommand) {
-        throw 'winget nu este disponibil. Configureaza Microsoft App Installer din fila Install Apps.'
-    }
+    $wingetPath = Ensure-WingetAvailable
 
     Show-Status "$Operation..."
     $process = Start-Process `
-        -FilePath $wingetCommand.Source `
+        -FilePath $wingetPath `
         -ArgumentList $Arguments `
         -Wait `
         -PassThru `
@@ -2622,10 +2634,10 @@ $appServiceInstallButton.Add_Click({
             if ($app.Kind -eq 'DownloadPage') {
                 try {
                     Start-Process -FilePath $app.Url -ErrorAction Stop
-                    Show-Status "S-a deschis pagina oficiala pentru $($app.Name)."
+                    Show-Status "S-a deschis linkul oficial pentru $($app.Name)."
                 }
                 catch {
-                    $failed += $app.Name
+                    $failed += "$($app.Name): $($_.Exception.Message)"
                 }
             }
             elseif (-not (Install-WingetPackage -Id $app.Id -Name $app.Name -Architecture $app.Architecture)) {
