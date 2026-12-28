@@ -1123,155 +1123,66 @@ $tabSystem.Text = 'System'
 [void]$tabs.TabPages.Add($tabSystem)
 
 # ==================================================
-# Curatare fisiere temporare
+# Tema Windows
 # ==================================================
 
-$tempCheck = New-Object System.Windows.Forms.CheckBox
-$tempCheck.Text = 'Remove Temporary Files'
-$tempCheck.Location = New-Object System.Drawing.Point(25, 25)
-$tempCheck.AutoSize = $true
-$tabSystem.Controls.Add($tempCheck)
+$themeLabel = New-Object System.Windows.Forms.Label
+$themeLabel.Text = 'Alege tema pentru Windows si aplicatii:'
+$themeLabel.Location = New-Object System.Drawing.Point(25, 25)
+$themeLabel.AutoSize = $true
+$tabSystem.Controls.Add($themeLabel)
 
-$cleanButton = New-Object System.Windows.Forms.Button
-$cleanButton.Text = 'Clean Temp'
-$cleanButton.Location = New-Object System.Drawing.Point(25, 60)
-$cleanButton.Size = New-Object System.Drawing.Size(130, 35)
-$tabSystem.Controls.Add($cleanButton)
-
-$cleanButton.Add_Click({
-    if (-not $tempCheck.Checked) {
-        [System.Windows.Forms.MessageBox]::Show(
-            'Bifeaza Remove Temporary Files mai intai.',
-            'Windows Toolkit'
-        )
-        return
-    }
-
-try {
-        Show-Status 'Se curata fisierele temporare...'
-
-$cleanupErrors = New-Object 'System.Collections.Generic.List[string]'
-$processedPaths = @()
-$tempDirectories = @(
-    $env:TEMP
-    (Join-Path $env:WINDIR 'Temp')
+$themeModes = @(
+    [PSCustomObject]@{ Name = 'Dark (Windows + aplicatii)'; AppsUseLightTheme = 0; SystemUsesLightTheme = 0 },
+    [PSCustomObject]@{ Name = 'Light (Windows + aplicatii)'; AppsUseLightTheme = 1; SystemUsesLightTheme = 1 },
+    [PSCustomObject]@{ Name = 'Dark apps / Light Windows'; AppsUseLightTheme = 0; SystemUsesLightTheme = 1 },
+    [PSCustomObject]@{ Name = 'Light apps / Dark Windows'; AppsUseLightTheme = 1; SystemUsesLightTheme = 0 }
 )
 
-foreach ($tempDirectory in $tempDirectories) {
-    if ([string]::IsNullOrWhiteSpace($tempDirectory)) {
-        continue
-    }
-
-    try {
-        $resolvedDirectory = [System.IO.Path]::GetFullPath($tempDirectory)
-        if ($processedPaths -contains $resolvedDirectory) {
-            continue
-        }
-        $processedPaths += $resolvedDirectory
-
-        $rootPath = [System.IO.Path]::GetPathRoot($resolvedDirectory)
-        if ($resolvedDirectory.TrimEnd('\') -eq $rootPath.TrimEnd('\')) {
-            throw "Calea temporara nu este sigura pentru curatare: $resolvedDirectory"
-        }
-
-        if (-not (Test-Path -LiteralPath $resolvedDirectory -PathType Container)) {
-            continue
-        }
-
-        $tempItems = Get-ChildItem `
-            -LiteralPath $resolvedDirectory `
-            -Force `
-            -ErrorAction Stop
-
-        foreach ($tempItem in $tempItems) {
-            try {
-                Remove-Item `
-                    -LiteralPath $tempItem.FullName `
-                    -Recurse `
-                    -Force `
-                    -ErrorAction Stop
-            }
-            catch {
-                $cleanupErrors.Add("$($tempItem.FullName): $($_.Exception.Message)")
-            }
-        }
-    }
-    catch {
-        $cleanupErrors.Add("$tempDirectory`: $($_.Exception.Message)")
-    }
+$themeModeCombo = New-Object System.Windows.Forms.ComboBox
+$themeModeCombo.Location = New-Object System.Drawing.Point(25, 50)
+$themeModeCombo.Size = New-Object System.Drawing.Size(310, 28)
+$themeModeCombo.DropDownStyle = 'DropDownList'
+foreach ($themeMode in $themeModes) {
+    [void]$themeModeCombo.Items.Add($themeMode)
 }
-
-if ($cleanupErrors.Count -gt 0) {
-    Show-Status "Curatare partiala. Elemente cu erori: $($cleanupErrors.Count)."
-    [System.Windows.Forms.MessageBox]::Show(
-        ($cleanupErrors -join [Environment]::NewLine),
-        'Curatare partiala - Windows Toolkit',
-        [System.Windows.Forms.MessageBoxButtons]::OK,
-        [System.Windows.Forms.MessageBoxIcon]::Warning
-    ) | Out-Null
-}
-else {
-    Show-Status 'Fisierele temporare au fost curatate.'
-}
-    }
-    catch {
-        Show-Status 'Curatarea fisierelor temporare a esuat.'
-
-[System.Windows.Forms.MessageBox]::Show(
-            $_.Exception.Message,
-            'Windows Toolkit - Eroare'
-        )
-    }
-})
-
-# ==================================================
-# Dark Mode
-# ==================================================
-
-$darkCheck = New-Object System.Windows.Forms.CheckBox
-$darkCheck.Text = 'Dark Mode'
-$darkCheck.Location = New-Object System.Drawing.Point(25, 120)
-$darkCheck.AutoSize = $true
-$tabSystem.Controls.Add($darkCheck)
+$themeModeCombo.DisplayMember = 'Name'
+$themeModeCombo.SelectedIndex = -1
+$tabSystem.Controls.Add($themeModeCombo)
 
 $darkButton = New-Object System.Windows.Forms.Button
-$darkButton.Text = 'Apply Dark Mode'
-$darkButton.Location = New-Object System.Drawing.Point(25, 155)
+$darkButton.Text = 'Aplica tema'
+$darkButton.Location = New-Object System.Drawing.Point(350, 48)
 $darkButton.Size = New-Object System.Drawing.Size(140, 35)
 $tabSystem.Controls.Add($darkButton)
 
 $darkButton.Add_Click({
-    if (-not $darkCheck.Checked) {
+    $selectedTheme = $themeModeCombo.SelectedItem
+    if (-not $selectedTheme) {
         [System.Windows.Forms.MessageBox]::Show(
-            'Bifeaza Dark Mode mai intai.',
+            'Selecteaza o tema inainte sa o aplici.',
             'Windows Toolkit'
-        )
+        ) | Out-Null
         return
     }
 
-try {
+    try {
         $darkPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 
-New-Item `
+        New-Item `
             -Path $darkPath `
             -Force `
             -ErrorAction Stop | Out-Null
 
-New-ItemProperty `
-            -Path $darkPath `
-            -Name 'AppsUseLightTheme' `
-            -PropertyType DWord `
-            -Value 0 `
-            -Force `
-            -ErrorAction Stop | Out-Null
-
-New-ItemProperty `
-            -Path $darkPath `
-            -Name 'SystemUsesLightTheme' `
-            -PropertyType DWord `
-            -Value 0 `
-            -Force `
-            -ErrorAction Stop | Out-Null
+        foreach ($setting in @('AppsUseLightTheme', 'SystemUsesLightTheme')) {
+            New-ItemProperty `
+                -Path $darkPath `
+                -Name $setting `
+                -PropertyType DWord `
+                -Value ([int]$selectedTheme.$setting) `
+                -Force `
+                -ErrorAction Stop | Out-Null
+        }
 
         $refreshProcess = Start-Process `
             -FilePath "$env:WINDIR\System32\rundll32.exe" `
@@ -1285,15 +1196,17 @@ New-ItemProperty `
             throw "Reimprospatarea temei a esuat (cod $($refreshProcess.ExitCode))."
         }
 
-Show-Status 'Dark Mode a fost aplicat.'
+        Show-Status "Tema $($selectedTheme.Name) a fost aplicata."
     }
     catch {
-        Show-Status 'Aplicarea Dark Mode a esuat.'
+        Show-Status 'Aplicarea temei Windows a esuat.'
 
-[System.Windows.Forms.MessageBox]::Show(
+        [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
-            'Windows Toolkit - Eroare'
-        )
+            'Windows Toolkit - Eroare',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
     }
 })
 
@@ -1561,13 +1474,13 @@ $restoreMenuButton.Add_Click({
 
 
 
-# 3. Performance
+# 3. Tweaks
 $tabPerformance = New-Object System.Windows.Forms.TabPage
-$tabPerformance.Text = 'Performance'
+$tabPerformance.Text = 'Tweaks'
 [void]$tabs.TabPages.Add($tabPerformance)
 
 $performanceLabel = New-Object System.Windows.Forms.Label
-$performanceLabel.Text = 'Alege un profil pentru performanta sau alimentare:'
+$performanceLabel.Text = 'Tweaks pentru performanta, alimentare si baterie:'
 $performanceLabel.Location = New-Object System.Drawing.Point(25, 25)
 $performanceLabel.AutoSize = $true
 $tabPerformance.Controls.Add($performanceLabel)
@@ -2034,6 +1947,57 @@ Show-Status 'Nu exista setari salvate de restaurat.'
     }
 })
 
+$powerSaverButton = New-Object System.Windows.Forms.Button
+$powerSaverButton.Text = 'Power Saver'
+$powerSaverButton.Location = New-Object System.Drawing.Point(25, 250)
+$powerSaverButton.Size = New-Object System.Drawing.Size(190, 40)
+$tabPerformance.Controls.Add($powerSaverButton)
+
+$powerSaverInfo = New-Object System.Windows.Forms.Label
+$powerSaverInfo.Text = 'Foloseste Balanced si opriri mai rapide ale ecranului/sleep-ului; economiseste bateria.'
+$powerSaverInfo.Location = New-Object System.Drawing.Point(230, 250)
+$powerSaverInfo.Size = New-Object System.Drawing.Size(330, 48)
+$tabPerformance.Controls.Add($powerSaverInfo)
+
+$powerSaverButton.Add_Click({
+    try {
+        Show-Status 'Se aplica profilul Power Saver...'
+        Save-PowerBackup
+        & powercfg /setactive SCHEME_BALANCED | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Nu s-a putut activa planul Balanced pentru Power Saver (cod $LASTEXITCODE)."
+        }
+
+        if (Test-HasBattery) {
+            Set-PowerTimeouts @{
+                Monitor   = @(10, 5)
+                Standby   = @(30, 15)
+                Disk      = @(20, 10)
+                Hibernate = @(180, 60)
+            }
+        }
+        else {
+            Set-PowerTimeouts @{
+                Monitor   = @(10, 10)
+                Standby   = @(30, 30)
+                Disk      = @(20, 20)
+                Hibernate = @(180, 180)
+            }
+        }
+
+        Refresh-PowerSettingsPage
+        Show-Status 'Profilul Power Saver este activ. Poti restaura setarile initiale din aceasta pagina.'
+    }
+    catch {
+        Show-Status 'Aplicarea profilului Power Saver a esuat.'
+        [System.Windows.Forms.MessageBox]::Show(
+            $_.Exception.Message,
+            'Windows Toolkit - Eroare',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
+    }
+})
 
 # ==================================================
 # 4. Windows / Office
