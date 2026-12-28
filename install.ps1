@@ -687,7 +687,9 @@ function Install-WingetPackage {
         [Parameter(Mandatory = $true)]
         [string]$Name,
 
-        [string]$Architecture = ''
+        [string]$Architecture = '',
+
+        [ref]$FailureReason
     )
 
     $wingetCommand = Get-Command `
@@ -695,7 +697,12 @@ function Install-WingetPackage {
         -ErrorAction SilentlyContinue
 
     if ($null -eq $wingetCommand) {
-        throw 'winget nu este disponibil dupa configurarea Microsoft App Installer.'
+        $message = 'winget nu este disponibil dupa configurarea Microsoft App Installer.'
+        if ($null -ne $FailureReason) {
+            $FailureReason.Value = $message
+            return $false
+        }
+        throw $message
     }
 
 
@@ -725,6 +732,9 @@ function Install-WingetPackage {
             -WindowStyle Hidden
 
         if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+            if ($null -ne $FailureReason) {
+                $FailureReason.Value = "Cod winget: $($process.ExitCode)"
+            }
             Show-Status `
                 -Message "Instalarea pentru $Name a esuat. Cod: $($process.ExitCode)"
 
@@ -768,12 +778,17 @@ function Install-WingetPackage {
         Show-Status `
             -Message "Instalarea pentru $Name a esuat."
 
-        [System.Windows.Forms.MessageBox]::Show(
-            "Eroare la instalarea aplicatiei ${Name}:`r`n$($_.Exception.Message)",
-            'Windows Toolkit - Eroare',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        ) | Out-Null
+        if ($null -ne $FailureReason) {
+            $FailureReason.Value = $_.Exception.Message
+        }
+        else {
+            [System.Windows.Forms.MessageBox]::Show(
+                "Eroare la instalarea aplicatiei ${Name}:`r`n$($_.Exception.Message)",
+                'Windows Toolkit - Eroare',
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Error
+            ) | Out-Null
+        }
 
         return $false
     }
@@ -2462,7 +2477,7 @@ $tabAppService.Text = 'App Service'
 [void]$tabs.TabPages.Add($tabAppService)
 
 $appServiceInfo = New-Object System.Windows.Forms.Label
-$appServiceInfo.Text = 'Unelte pentru diagnostic si mentenanta PC. Selecteaza aplicatii pentru instalare, reparare sau dezinstalare.'
+$appServiceInfo.Text = 'Unelte diagnostic si mentenanta PC. Toate actiunile vizeaza doar aplicatiile bifate; unele descarcari manuale necesita pasi manuali.'
 $appServiceInfo.Location = New-Object System.Drawing.Point(20, 18)
 $appServiceInfo.Size = New-Object System.Drawing.Size(535, 36)
 $tabAppService.Controls.Add($appServiceInfo)
@@ -2524,25 +2539,66 @@ for ($i = 0; $i -lt $serviceAppList.Count; $i++) {
     $serviceAppChecks += $check
 }
 
+function Get-ServiceAppCleanupAliases {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$App
+    )
+
+    $aliases = @($App.Name)
+    foreach ($relativePath in @($App.CleanupPaths)) {
+        $leaf = Split-Path -Path $relativePath -Leaf
+        if ($leaf) {
+            $aliases += $leaf
+        }
+    }
+
+    return @($aliases | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Test-ServiceAppNameMatchesAlias {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Alias
+    )
+
+    if ($Name.Equals($Alias, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    if (-not $Name.StartsWith($Alias, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+
+    $suffix = $Name.Substring($Alias.Length)
+    return $suffix -match '^\s*(\(|v?\d|x(?:86|64)(?:\b|$))'
+}
+
 function Get-ServiceAppCleanupCandidates {
     param(
         [Parameter(Mandatory = $true)]
         [psobject]$App
     )
 
+    $userProfile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
     $roots = @(
         $env:ProgramFiles
         ${env:ProgramFiles(x86)}
         $env:ProgramData
         $env:LOCALAPPDATA
         $env:APPDATA
+        (Join-Path -Path $userProfile -ChildPath 'AppData\LocalLow')
     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
 
     $candidates = @()
     foreach ($root in $roots) {
         $rootPath = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
-        foreach ($relativePath in $App.CleanupPaths) {
-            if ([System.IO.Path]::IsPathRooted($relativePath)) {
+        $relativePaths = @($App.CleanupPaths) + (Get-ServiceAppCleanupAliases -App $App)
+        foreach ($relativePath in ($relativePaths | Select-Object -Unique)) {
+            if ([System.IO.Path]::IsPathRooted($relativePath) -or
+                $relativePath -match '(^|[\\/])\.\.?([\\/]|$)') {
                 continue
             }
 
@@ -2567,12 +2623,278 @@ function Get-ServiceAppCleanupCandidates {
 
             $candidates += [PSCustomObject]@{
                 AppName = $App.Name
+                Kind = 'Folder'
                 Path = $candidatePath
             }
         }
     }
 
     return @($candidates | Sort-Object Path -Unique)
+}
+
+function Get-ServiceAppRegistryCleanupCandidates {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$App
+    )
+
+    $aliases = Get-ServiceAppCleanupAliases -App $App
+    $softwareRoots = @(
+        'Registry::HKEY_CURRENT_USER\Software'
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE'
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node'
+    )
+    $uninstallRoots = @(
+        'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    $candidates = @()
+
+    foreach ($root in $softwareRoots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+
+        $relativePaths = @($App.CleanupPaths) + $aliases
+        foreach ($relativePath in ($relativePaths | Select-Object -Unique)) {
+            if ([System.IO.Path]::IsPathRooted($relativePath) -or
+                $relativePath -match '(^|[\\/])\.\.?([\\/]|$)') {
+                continue
+            }
+
+            $candidatePath = Join-Path -Path $root -ChildPath $relativePath
+            if (Test-Path -LiteralPath $candidatePath -PathType Container) {
+                $candidates += [PSCustomObject]@{
+                    AppName = $App.Name
+                    Kind = 'Registry'
+                    Path = $candidatePath
+                }
+            }
+        }
+    }
+
+    foreach ($root in $uninstallRoots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+
+        foreach ($entry in (Get-ChildItem -LiteralPath $root -ErrorAction Stop)) {
+            $properties = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction Stop
+            $displayName = [string]$properties.DisplayName
+            if (-not $displayName) {
+                continue
+            }
+
+            $matchesApp = $false
+            foreach ($alias in $aliases) {
+                if (Test-ServiceAppNameMatchesAlias -Name $displayName -Alias $alias) {
+                    $matchesApp = $true
+                    break
+                }
+            }
+
+            if ($matchesApp) {
+                $candidates += [PSCustomObject]@{
+                    AppName = $App.Name
+                    Kind = 'Registry'
+                    Path = $entry.PSPath
+                }
+            }
+        }
+    }
+
+    return @($candidates | Sort-Object Path -Unique)
+}
+
+function Get-ServiceAppShortcutCleanupCandidates {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$App
+    )
+
+    $shortcutRoots = @(
+        [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+        (Join-Path -Path $env:PUBLIC -ChildPath 'Desktop')
+        (Join-Path -Path $env:APPDATA -ChildPath 'Microsoft\Windows\Start Menu\Programs')
+        (Join-Path -Path $env:ProgramData -ChildPath 'Microsoft\Windows\Start Menu\Programs')
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+    $aliases = Get-ServiceAppCleanupAliases -App $App
+    $candidates = @()
+
+    foreach ($root in $shortcutRoots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+
+        foreach ($shortcut in (Get-ChildItem -LiteralPath $root -Filter '*.lnk' -File -Recurse -Force -ErrorAction Stop)) {
+            $matchesApp = $false
+            foreach ($alias in $aliases) {
+                if (Test-ServiceAppNameMatchesAlias -Name $shortcut.BaseName -Alias $alias) {
+                    $matchesApp = $true
+                    break
+                }
+            }
+
+            if ($matchesApp -and
+                (($shortcut.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                $candidates += [PSCustomObject]@{
+                    AppName = $App.Name
+                    Kind = 'Shortcut'
+                    Path = $shortcut.FullName
+                }
+            }
+        }
+    }
+
+    return @($candidates | Sort-Object Path -Unique)
+}
+
+function Invoke-AppServiceWingetQuery {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Operation
+    )
+
+    $wingetPath = Ensure-WingetAvailable
+    Show-Status "$Operation..."
+    $output = @(
+        & $wingetPath @Arguments 2>&1 |
+            ForEach-Object { $_.ToString() }
+    )
+    $exitCode = $LASTEXITCODE
+    $details = $output -join [Environment]::NewLine
+
+    if ($exitCode -ne 0) {
+        throw "$Operation a esuat. Cod winget: $exitCode.`r`n$details"
+    }
+    if ($details -match '(?i)failed in attempting to update the source|failed to update source|failed when searching source') {
+        throw "$Operation nu a putut verifica sursele winget. Reincearca dupa ce verifici conexiunea la internet.`r`n$details"
+    }
+
+    return [PSCustomObject]@{
+        Output = [string[]]$output
+    }
+}
+
+function Test-AppServiceWingetOutputContainsId {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Output,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Id
+    )
+
+    $pattern = '(?i)(?<![A-Za-z0-9_.-])' + [regex]::Escape($Id) + '(?![A-Za-z0-9_.-])'
+    foreach ($line in $Output) {
+        if ($line -match $pattern) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Get-AppServiceWingetSnapshot {
+    $installedQuery = Invoke-AppServiceWingetQuery `
+        -Arguments @('list', '--accept-source-agreements', '--disable-interactivity') `
+        -Operation 'Se verifica aplicatiile instalate'
+    $upgradeQuery = Invoke-AppServiceWingetQuery `
+        -Arguments @('list', '--upgrade-available', '--accept-source-agreements', '--disable-interactivity') `
+        -Operation 'Se verifica actualizarile disponibile'
+
+    return [PSCustomObject]@{
+        InstalledOutput = [string[]]$installedQuery.Output
+        UpgradeOutput = [string[]]$upgradeQuery.Output
+    }
+}
+
+function Remove-ServiceAppRemnants {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$App
+    )
+
+    $candidates = @()
+    $failures = @()
+    try {
+        $candidates += @(Get-ServiceAppCleanupCandidates -App $App)
+    }
+    catch {
+        $failures += "Folderele pentru $($App.Name): $($_.Exception.Message)"
+    }
+    try {
+        $candidates += @(Get-ServiceAppRegistryCleanupCandidates -App $App)
+    }
+    catch {
+        $failures += "Registry pentru $($App.Name): $($_.Exception.Message)"
+    }
+    try {
+        $candidates += @(Get-ServiceAppShortcutCleanupCandidates -App $App)
+    }
+    catch {
+        $failures += "Shortcut-urile pentru $($App.Name): $($_.Exception.Message)"
+    }
+
+    $removed = @()
+    foreach ($candidate in ($candidates | Sort-Object Path -Unique)) {
+        if (-not (Test-Path -LiteralPath $candidate.Path)) {
+            continue
+        }
+
+        try {
+            if ($candidate.Kind -eq 'Folder' -and
+                -not (Test-ServiceAppCleanupFolderSafe -Path $candidate.Path)) {
+                throw 'Folderul contine un junction sau link simbolic; stergerea recursiva a fost oprita.'
+            }
+
+            Remove-Item `
+                -LiteralPath $candidate.Path `
+                -Recurse `
+                -Force `
+                -ErrorAction Stop
+
+            if (Test-Path -LiteralPath $candidate.Path) {
+                throw 'Calea exista in continuare dupa stergere.'
+            }
+            $removed += "$($candidate.Kind): $($candidate.Path)"
+        }
+        catch {
+            $failures += "Nu s-a putut sterge $($candidate.Path): $($_.Exception.Message)"
+        }
+    }
+
+    return [PSCustomObject]@{
+        Removed = [string[]]$removed
+        Failures = [string[]]$failures
+    }
+}
+
+function Test-ServiceAppCleanupFolderSafe {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($Path)
+    while ($pending.Count -gt 0) {
+        $currentPath = $pending.Pop()
+        foreach ($item in (Get-ChildItem -LiteralPath $currentPath -Force -ErrorAction Stop)) {
+            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                return $false
+            }
+            if ($item.PSIsContainer) {
+                $pending.Push($item.FullName)
+            }
+        }
+    }
+
+    return $true
 }
 
 function Invoke-AppServiceWinget {
@@ -2587,17 +2909,17 @@ function Invoke-AppServiceWinget {
     $wingetPath = Ensure-WingetAvailable
 
     Show-Status "$Operation..."
-    $process = Start-Process `
-        -FilePath $wingetPath `
-        -ArgumentList $Arguments `
-        -Wait `
-        -PassThru `
-        -ErrorAction Stop
+    $output = @(
+        & $wingetPath @Arguments 2>&1 |
+            ForEach-Object { $_.ToString() }
+    )
+    $exitCode = $LASTEXITCODE
 
-    if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
-        throw "$Operation a esuat. Cod winget: $($process.ExitCode)."
+    if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+        $details = $output -join [Environment]::NewLine
+        throw "$Operation a esuat. Cod winget: $exitCode.`r`n$details"
     }
-    return $process.ExitCode
+    return $exitCode
 }
 
 function Get-SelectedServiceApps {
@@ -2613,6 +2935,26 @@ $appServiceInstallButton.Text = 'Install'
 $appServiceInstallButton.Location = New-Object System.Drawing.Point(20, 295)
 $appServiceInstallButton.Size = New-Object System.Drawing.Size(100, 38)
 $tabAppService.Controls.Add($appServiceInstallButton)
+
+function Set-AppServiceActionsEnabled {
+    param(
+        [Parameter(Mandatory = $true)]
+        [bool]$Enabled
+    )
+
+    foreach ($button in @(
+        $script:appServiceInstallButton
+        $script:appServiceCheckUpdatesButton
+        $script:appServiceUpdateAllButton
+        $script:appServiceRepairButton
+        $script:appServiceUninstallButton
+    )) {
+        if ($null -ne $button) {
+            $button.Enabled = $Enabled
+        }
+    }
+}
+
 $appServiceInstallButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
@@ -2623,45 +2965,84 @@ $appServiceInstallButton.Add_Click({
         return
     }
 
-    $appServiceInstallButton.Enabled = $false
+    Set-AppServiceActionsEnabled -Enabled $false
+    $installedApps = @()
+    $openedLinks = @()
+    $failed = @()
     try {
-        $hasWingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' }).Count -gt 0
-        if ($hasWingetApps) {
-            Ensure-WingetAvailable | Out-Null
+        $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
+        $wingetReady = $true
+        if ($wingetApps.Count -gt 0) {
+            try {
+                Ensure-WingetAvailable | Out-Null
+            }
+            catch {
+                $wingetReady = $false
+                foreach ($app in $wingetApps) {
+                    $failed += "$($app.Name): $($_.Exception.Message)"
+                }
+            }
         }
-        $failed = @()
+
         foreach ($app in $selectedApps) {
             if ($app.Kind -eq 'DownloadPage') {
                 try {
                     Start-Process -FilePath $app.Url -ErrorAction Stop
-                    Show-Status "S-a deschis linkul oficial pentru $($app.Name)."
+                    $openedLinks += $app.Name
                 }
                 catch {
                     $failed += "$($app.Name): $($_.Exception.Message)"
                 }
+                continue
             }
-            elseif (-not (Install-WingetPackage -Id $app.Id -Name $app.Name -Architecture $app.Architecture)) {
-                $failed += $app.Name
+            if (-not $wingetReady) {
+                continue
             }
+
+            try {
+                $failureReason = $null
+                if (Install-WingetPackage `
+                    -Id $app.Id `
+                    -Name $app.Name `
+                    -Architecture $app.Architecture `
+                    -FailureReason ([ref]$failureReason)) {
+                    $installedApps += $app.Name
+                }
+                else {
+                    $failed += "$($app.Name): $failureReason"
+                }
+            }
+            catch {
+                $failed += "$($app.Name): $($_.Exception.Message)"
+            }
+        }
+
+        $report = @()
+        if ($installedApps.Count -gt 0) {
+            $report += "Instalate:`r`n$($installedApps -join [Environment]::NewLine)"
+        }
+        if ($openedLinks.Count -gt 0) {
+            $report += "Linkuri oficiale deschise (nu reprezinta instalare automata):`r`n$($openedLinks -join [Environment]::NewLine)"
         }
         if ($failed.Count -gt 0) {
-            Show-Status "Instalare terminata cu erori: $($failed -join ', ')"
+            $report += "Esuate:`r`n$($failed -join [Environment]::NewLine)"
         }
-        else {
-            Show-Status 'Aplicatiile selectate au fost instalate.'
-        }
-    }
-    catch {
-        Show-Status 'Instalarea aplicatiilor de service a esuat.'
+
+        Show-Status "Install: $($installedApps.Count) instalate, $($openedLinks.Count) linkuri deschise, $($failed.Count) esuate."
         [System.Windows.Forms.MessageBox]::Show(
-            $_.Exception.Message,
-            'App Service - Eroare',
+            ($report -join "`r`n`r`n"),
+            'App Service - Rezultatul instalarii',
             [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
+            $(if ($failed.Count -gt 0) {
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                }
+                else {
+                    [System.Windows.Forms.MessageBoxIcon]::Information
+                })
         ) | Out-Null
     }
     finally {
-        $appServiceInstallButton.Enabled = $true
+        Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
@@ -2671,11 +3052,47 @@ $appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(130, 29
 $appServiceCheckUpdatesButton.Size = New-Object System.Drawing.Size(105, 38)
 $tabAppService.Controls.Add($appServiceCheckUpdatesButton)
 $appServiceCheckUpdatesButton.Add_Click({
+    $selectedApps = @(Get-SelectedServiceApps)
+    if ($selectedApps.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show(
+            'Selecteaza aplicatiile pentru care vrei sa verifici actualizarile.',
+            'App Service'
+        ) | Out-Null
+        return
+    }
+
+    Set-AppServiceActionsEnabled -Enabled $false
     try {
-        Invoke-AppServiceWinget `
-            -Arguments @('upgrade', '--accept-source-agreements', '--disable-interactivity') `
-            -Operation 'Se verifica actualizarile aplicatiilor' | Out-Null
-        Show-Status 'Verificarea actualizarilor s-a incheiat.'
+        $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
+        $results = @()
+        $updatesAvailable = 0
+        foreach ($app in @($selectedApps | Where-Object { $_.Kind -eq 'DownloadPage' })) {
+            $results += "$($app.Name): gestionare manuala; nu poate fi verificata prin winget."
+        }
+
+        if ($wingetApps.Count -gt 0) {
+            $snapshot = Get-AppServiceWingetSnapshot
+            foreach ($app in $wingetApps) {
+                if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
+                    $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
+                }
+                elseif (Test-AppServiceWingetOutputContainsId -Output $snapshot.UpgradeOutput -Id $app.Id) {
+                    $results += "$($app.Name): exista o actualizare."
+                    $updatesAvailable++
+                }
+                else {
+                    $results += "$($app.Name): este la zi."
+                }
+            }
+        }
+
+        Show-Status "Check Updates: $updatesAvailable actualizari disponibile pentru selectia curenta."
+        [System.Windows.Forms.MessageBox]::Show(
+            ($results -join [Environment]::NewLine),
+            'App Service - Actualizari pentru selectia curenta',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
     }
     catch {
         Show-Status 'Verificarea actualizarilor a esuat.'
@@ -2686,17 +3103,29 @@ $appServiceCheckUpdatesButton.Add_Click({
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
     }
+    finally {
+        Set-AppServiceActionsEnabled -Enabled $true
+    }
 })
 
 $appServiceUpdateAllButton = New-Object System.Windows.Forms.Button
-$appServiceUpdateAllButton.Text = 'Update All'
+$appServiceUpdateAllButton.Text = 'Update Selected'
 $appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(245, 295)
-$appServiceUpdateAllButton.Size = New-Object System.Drawing.Size(100, 38)
+$appServiceUpdateAllButton.Size = New-Object System.Drawing.Size(110, 38)
 $tabAppService.Controls.Add($appServiceUpdateAllButton)
 $appServiceUpdateAllButton.Add_Click({
+    $selectedApps = @(Get-SelectedServiceApps)
+    if ($selectedApps.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show(
+            'Selecteaza aplicatiile pe care vrei sa le actualizezi.',
+            'App Service'
+        ) | Out-Null
+        return
+    }
+
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
-        'Aceasta actiune incearca sa actualizeze toate aplicatiile recunoscute de winget, nu doar cele bifate. Continui?',
-        'Confirma actualizarea tuturor aplicatiilor',
+        "Se vor actualiza numai aplicatiile winget bifate. Aplicatiile descarcate manual nu pot fi actualizate de acest buton.`r`n`r`n$((@($selectedApps | ForEach-Object { $_.Name }) -join ', '))`r`n`r`nContinui?",
+        'Confirma actualizarea selectiei',
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Warning,
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2
@@ -2705,14 +3134,59 @@ $appServiceUpdateAllButton.Add_Click({
         return
     }
 
+    Set-AppServiceActionsEnabled -Enabled $false
     try {
-        Invoke-AppServiceWinget `
-            -Arguments @('upgrade', '--all', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
-            -Operation 'Se actualizeaza toate aplicatiile' | Out-Null
-        Show-Status 'Actualizarea tuturor aplicatiilor s-a incheiat.'
+        $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
+        $results = @()
+        $failed = @()
+        $updated = 0
+        foreach ($app in @($selectedApps | Where-Object { $_.Kind -eq 'DownloadPage' })) {
+            $results += "$($app.Name): descarcare/manual; omisa."
+        }
+
+        if ($wingetApps.Count -gt 0) {
+            $snapshot = Get-AppServiceWingetSnapshot
+            foreach ($app in $wingetApps) {
+                if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
+                    $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
+                    continue
+                }
+                if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.UpgradeOutput -Id $app.Id)) {
+                    $results += "$($app.Name): este deja la zi."
+                    continue
+                }
+
+                try {
+                    $exitCode = Invoke-AppServiceWinget `
+                        -Arguments @('upgrade', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
+                        -Operation "Se actualizeaza $($app.Name)"
+                    $updated++
+                    $restartNote = if ($exitCode -eq 3010) { ' (este necesara repornirea)' } else { '' }
+                    $results += "$($app.Name): actualizata$restartNote."
+                }
+                catch {
+                    $message = "$($app.Name): $($_.Exception.Message)"
+                    $failed += $message
+                    $results += $message
+                }
+            }
+        }
+
+        Show-Status "Update Selected: $updated actualizate, $($failed.Count) esuate."
+        [System.Windows.Forms.MessageBox]::Show(
+            ($results -join [Environment]::NewLine),
+            'App Service - Rezultatul actualizarii',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            $(if ($failed.Count -gt 0) {
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                }
+                else {
+                    [System.Windows.Forms.MessageBoxIcon]::Information
+                })
+        ) | Out-Null
     }
     catch {
-        Show-Status 'Actualizarea aplicatiilor a esuat.'
+        Show-Status 'Actualizarea selectiei a esuat.'
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
             'App Service - Eroare',
@@ -2720,11 +3194,14 @@ $appServiceUpdateAllButton.Add_Click({
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
     }
+    finally {
+        Set-AppServiceActionsEnabled -Enabled $true
+    }
 })
 
 $appServiceRepairButton = New-Object System.Windows.Forms.Button
 $appServiceRepairButton.Text = 'Repair'
-$appServiceRepairButton.Location = New-Object System.Drawing.Point(355, 295)
+$appServiceRepairButton.Location = New-Object System.Drawing.Point(365, 295)
 $appServiceRepairButton.Size = New-Object System.Drawing.Size(90, 38)
 $tabAppService.Controls.Add($appServiceRepairButton)
 $appServiceRepairButton.Add_Click({
@@ -2738,7 +3215,7 @@ $appServiceRepairButton.Add_Click({
     }
 
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
-        'Winget poate repara doar instalatoarele care implementeaza aceasta functie. Unele aplicatii vor raporta ca repararea nu este disponibila. Continui?',
+        'Winget poate repara doar instalatoarele care implementeaza aceasta functie. Se incearca repararea numai pentru aplicatiile winget bifate. Continui?',
         'Reparare aplicatii selectate',
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Warning,
@@ -2748,38 +3225,53 @@ $appServiceRepairButton.Add_Click({
         return
     }
 
-    $failed = @()
-    foreach ($app in $selectedApps) {
-        if ($app.Kind -eq 'DownloadPage') {
-            $failed += "$($app.Name): aplicatie portabila sau bootabila, fara reparare gestionata de winget."
-            continue
+    Set-AppServiceActionsEnabled -Enabled $false
+    try {
+        $results = @()
+        $failed = @()
+        $repaired = 0
+        $manualOnly = 0
+        foreach ($app in $selectedApps) {
+            if ($app.Kind -eq 'DownloadPage') {
+                $manualOnly++
+                $results += "$($app.Name): manual/bootabila; repararea nu este gestionata de winget."
+                continue
+            }
+            try {
+                $exitCode = Invoke-AppServiceWinget `
+                    -Arguments @('repair', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
+                    -Operation "Se repara $($app.Name)"
+                $repaired++
+                $restartNote = if ($exitCode -eq 3010) { ' (este necesara repornirea)' } else { '' }
+                $results += "$($app.Name): reparare terminata$restartNote."
+            }
+            catch {
+                $message = "$($app.Name): $($_.Exception.Message)"
+                $failed += $message
+                $results += $message
+            }
         }
-        try {
-            Invoke-AppServiceWinget `
-                -Arguments @('repair', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
-                -Operation "Se repara $($app.Name)" | Out-Null
-        }
-        catch {
-            $failed += "$($app.Name): $($_.Exception.Message)"
-        }
-    }
-    if ($failed.Count -gt 0) {
-        Show-Status "Unele reparatii nu au reusit: $($failed.Count)."
+        Show-Status "Repair: $repaired reparate, $manualOnly manuale, $($failed.Count) esuate."
         [System.Windows.Forms.MessageBox]::Show(
-            ($failed -join [Environment]::NewLine),
+            ($results -join [Environment]::NewLine),
             'App Service - Rezultatul repararii',
             [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
+            $(if ($failed.Count -gt 0) {
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                }
+                else {
+                    [System.Windows.Forms.MessageBoxIcon]::Information
+                })
         ) | Out-Null
     }
-    else {
-        Show-Status 'Repararea aplicatiilor selectate s-a incheiat.'
+    finally {
+        Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
 $appServiceUninstallButton = New-Object System.Windows.Forms.Button
 $appServiceUninstallButton.Text = 'Uninstall'
-$appServiceUninstallButton.Location = New-Object System.Drawing.Point(455, 295)
+$appServiceUninstallButton.Location = New-Object System.Drawing.Point(465, 295)
 $appServiceUninstallButton.Size = New-Object System.Drawing.Size(100, 38)
 $tabAppService.Controls.Add($appServiceUninstallButton)
 $appServiceUninstallButton.Add_Click({
@@ -2792,10 +3284,21 @@ $appServiceUninstallButton.Add_Click({
         return
     }
 
-    $names = ($selectedApps | ForEach-Object { $_.Name }) -join ', '
+    $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
+    if ($wingetApps.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show(
+            'Aplicatiile selectate sunt descarcari manuale sau imagini bootabile; nu au fost instalate si nu pot fi dezinstalate de winget.',
+            'App Service - Gestionare manuala',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
+        return
+    }
+
+    $names = ($wingetApps | ForEach-Object { $_.Name }) -join ', '
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
-        "Se vor dezinstala urmatoarele aplicatii:`r`n$names`r`n`r`nContinui?",
-        'Confirma dezinstalarea',
+        "Se vor dezinstala aplicatiile winget bifate. Dupa dezinstalare se vor sterge folderele cunoscute ale aplicatiei, setarile/cache-ul specific, shortcut-urile si cheile registry identificate. Setarile personale din aceste foldere se vor pierde; datele comune si folderele din afara cailor cunoscute nu vor fi atinse. Aplicatiile descarcate manual nu vor fi dezinstalate.`r`n`r`nAplicatii winget selectate: $names`r`n`r`nContinui?",
+        'Confirma dezinstalarea si curatarea profunda',
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Warning,
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2
@@ -2804,114 +3307,79 @@ $appServiceUninstallButton.Add_Click({
         return
     }
 
-    $failed = @()
-    $notTrackedByWinget = @()
-    $successfullyUninstalled = @()
-    foreach ($app in $selectedApps) {
-        if ($app.Kind -eq 'DownloadPage') {
-            $failed += "$($app.Name): aplicatie portabila sau bootabila, dezinstalare gestionata manual."
-            continue
-        }
-        try {
-            Invoke-AppServiceWinget `
-                -Arguments @('uninstall', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--disable-interactivity') `
-                -Operation "Se dezinstaleaza $($app.Name)" | Out-Null
-            $successfullyUninstalled += $app
-        }
-        catch {
-            if ($_.Exception.Message -match '-1978335212|0x8A150014') {
-                $notTrackedByWinget += $app.Name
+    Set-AppServiceActionsEnabled -Enabled $false
+    try {
+        $results = @()
+        $failed = @()
+        $notInstalled = @()
+        $uninstalledApps = @()
+
+        foreach ($app in $selectedApps) {
+            if ($app.Kind -eq 'DownloadPage') {
+                $results += "$($app.Name): descarcare/manuala; dezinstalarea trebuie facuta manual."
+                continue
             }
-            else {
-                $failed += "$($app.Name): $($_.Exception.Message)"
-            }
-        }
-    }
 
-    $cleanupCandidates = @()
-    $cleanupSkipped = $false
-    foreach ($app in $successfullyUninstalled) {
-        try {
-            $cleanupCandidates += @(Get-ServiceAppCleanupCandidates -App $app)
-        }
-        catch {
-            $failed += "Nu s-au putut verifica folderele ramase pentru $($app.Name): $($_.Exception.Message)"
-        }
-    }
-
-    if ($cleanupCandidates.Count -gt 0) {
-        $cleanupPaths = @(
-            $cleanupCandidates |
-                Sort-Object Path -Unique |
-                ForEach-Object { $_.Path }
-        )
-        $cleanupConfirmation = [System.Windows.Forms.MessageBox]::Show(
-            "Dezinstalarea s-a incheiat. Au fost gasite foldere dedicate aplicatiilor selectate, care pot contine setari si date salvate:`r`n`r`n$($cleanupPaths -join [Environment]::NewLine)`r`n`r`nVrei sa stergi definitiv aceste foldere si continutul lor? Folderele comune sau cele care nu au fost gasite nu vor fi sterse.",
-            'Confirma stergerea datelor ramase',
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Warning,
-            [System.Windows.Forms.MessageBoxDefaultButton]::Button2
-        )
-
-        if ($cleanupConfirmation -eq [System.Windows.Forms.DialogResult]::Yes) {
-            foreach ($cleanupPath in $cleanupPaths) {
-                try {
-                    Remove-Item `
-                        -LiteralPath $cleanupPath `
-                        -Recurse `
-                        -Force `
-                        -ErrorAction Stop
-                }
-                catch {
-                    $failed += "Nu s-a putut sterge $cleanupPath : $($_.Exception.Message)"
-                }
-            }
-        }
-        else {
-            $cleanupSkipped = $true
-        }
-    }
-
-    if ($notTrackedByWinget.Count -gt 0) {
-        $appsNotFound = $notTrackedByWinget -join ', '
-        $openSettings = [System.Windows.Forms.MessageBox]::Show(
-            "Winget nu gaseste ca fiind instalate: $appsNotFound.`r`n`r`nAplicatia poate fi instalata manual sau poate sa nu mai fie instalata. Vrei sa deschid Setari > Aplicatii instalate pentru dezinstalare manuala?",
-            'Aplicatie negasita in winget',
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Information,
-            [System.Windows.Forms.MessageBoxDefaultButton]::Button1
-        )
-
-        if ($openSettings -eq [System.Windows.Forms.DialogResult]::Yes) {
             try {
-                Start-Process -FilePath 'ms-settings:appsfeatures' -ErrorAction Stop
+                Invoke-AppServiceWinget `
+                    -Arguments @('uninstall', '--id', $app.Id, '--exact', '--silent', '--purge', '--accept-source-agreements', '--disable-interactivity') `
+                    -Operation "Se dezinstaleaza $($app.Name)" | Out-Null
+                $uninstalledApps += $app
             }
             catch {
-                $failed += "Nu s-au putut deschide Setarile Windows: $($_.Exception.Message)"
+                if ($_.Exception.Message -match '-1978335212|0x8A150014|No installed package found') {
+                    $notInstalled += $app.Name
+                    $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget; nu s-au sters fisiere."
+                }
+                else {
+                    $message = "$($app.Name): dezinstalarea a esuat. $($_.Exception.Message)"
+                    $failed += $message
+                    $results += $message
+                }
             }
         }
-    }
 
-    if ($failed.Count -gt 0) {
-        Show-Status "Unele dezinstalari nu au reusit: $($failed.Count)."
+        foreach ($app in $uninstalledApps) {
+            $cleanup = Remove-ServiceAppRemnants -App $app
+            if ($cleanup.Failures.Count -gt 0) {
+                foreach ($failure in $cleanup.Failures) {
+                    $failed += $failure
+                    $results += $failure
+                }
+            }
+            $removedCount = $cleanup.Removed.Count
+            if ($cleanup.Failures.Count -eq 0) {
+                $results += "$($app.Name): dezinstalata; curatari specifice sterse: $removedCount."
+            }
+            else {
+                $results += "$($app.Name): dezinstalata; unele urme nu au putut fi sterse ($($cleanup.Failures.Count) erori)."
+            }
+        }
+
+        Show-Status "Uninstall: $($uninstalledApps.Count) dezinstalate, $($notInstalled.Count) negasite, $($failed.Count) erori."
         [System.Windows.Forms.MessageBox]::Show(
-            ($failed -join [Environment]::NewLine),
+            ($results -join [Environment]::NewLine),
             'App Service - Rezultatul dezinstalarii',
             [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
+            $(if ($failed.Count -gt 0 -or $notInstalled.Count -gt 0) {
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                }
+                else {
+                    [System.Windows.Forms.MessageBoxIcon]::Information
+                })
         ) | Out-Null
     }
-    elseif ($notTrackedByWinget.Count -gt 0) {
-        Show-Status 'Winget nu a gasit aplicatiile selectate; deschide Setari > Aplicatii instalate pentru verificare.'
+    catch {
+        Show-Status 'Dezinstalarea selectiei a esuat.'
+        [System.Windows.Forms.MessageBox]::Show(
+            $_.Exception.Message,
+            'App Service - Eroare',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
     }
-    elseif ($successfullyUninstalled.Count -gt 0 -and $cleanupCandidates.Count -eq 0) {
-        Show-Status 'Dezinstalarea s-a incheiat. Nu au fost gasite foldere dedicate ramase pentru curatare.'
-    }
-    elseif ($cleanupSkipped) {
-        Show-Status 'Dezinstalarea s-a incheiat; folderele ramase au fost pastrate.'
-    }
-    else {
-        Show-Status 'Dezinstalarea aplicatiilor selectate s-a incheiat.'
+    finally {
+        Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
