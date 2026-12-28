@@ -235,6 +235,246 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ==============================
+# Tema Dark si componente UI
+# ==============================
+
+$script:Theme = @{
+    BgSidebar   = [System.Drawing.ColorTranslator]::FromHtml('#111827')
+    BgMain      = [System.Drawing.ColorTranslator]::FromHtml('#1F2937')
+    BgCard      = [System.Drawing.ColorTranslator]::FromHtml('#283344')
+    BgNavActive = [System.Drawing.ColorTranslator]::FromHtml('#1E293B')
+    Border      = [System.Drawing.ColorTranslator]::FromHtml('#334155')
+    TextPrimary = [System.Drawing.ColorTranslator]::FromHtml('#F9FAFB')
+    TextMuted   = [System.Drawing.ColorTranslator]::FromHtml('#9CA3AF')
+    Accent      = [System.Drawing.ColorTranslator]::FromHtml('#2563EB')
+    AccentHover = [System.Drawing.ColorTranslator]::FromHtml('#1D4ED8')
+    Secondary   = [System.Drawing.ColorTranslator]::FromHtml('#374151')
+    SecHover    = [System.Drawing.ColorTranslator]::FromHtml('#4B5563')
+    Danger      = [System.Drawing.ColorTranslator]::FromHtml('#B91C1C')
+    DangerHover = [System.Drawing.ColorTranslator]::FromHtml('#991B1B')
+    DisabledBg  = [System.Drawing.ColorTranslator]::FromHtml('#334155')
+    DisabledFg  = [System.Drawing.ColorTranslator]::FromHtml('#6B7280')
+    Ok          = [System.Drawing.ColorTranslator]::FromHtml('#10B981')
+    Warn        = [System.Drawing.ColorTranslator]::FromHtml('#F59E0B')
+}
+
+$script:FontBody = New-Object System.Drawing.Font('Segoe UI', 9.5)
+$script:FontBold = New-Object System.Drawing.Font('Segoe UI', 9.5, [System.Drawing.FontStyle]::Bold)
+$script:FontCard = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+$script:FontTitle = New-Object System.Drawing.Font('Segoe UI', 15, [System.Drawing.FontStyle]::Bold)
+$script:FontSmall = New-Object System.Drawing.Font('Segoe UI', 8.5)
+
+function Enable-DarkTitleBar {
+    param([Parameter(Mandatory = $true)][System.Windows.Forms.Form]$TargetForm)
+
+    if ($null -eq ('WindowsToolkitDwm' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WindowsToolkitDwm {
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+}
+'@ -ErrorAction SilentlyContinue
+    }
+
+    $TargetForm.Add_HandleCreated({
+        if ($null -eq ('WindowsToolkitDwm' -as [type])) {
+            return
+        }
+        $useDark = 1
+        [void][WindowsToolkitDwm]::DwmSetWindowAttribute($this.Handle, 20, [ref]$useDark, 4)
+        [void][WindowsToolkitDwm]::DwmSetWindowAttribute($this.Handle, 19, [ref]$useDark, 4)
+        $roundPreference = 2
+        [void][WindowsToolkitDwm]::DwmSetWindowAttribute($this.Handle, 33, [ref]$roundPreference, 4)
+    })
+}
+
+function New-CardPanel {
+    param(
+        [Parameter(Mandatory = $true)][string]$Title,
+        [int]$X = 0,
+        [int]$Y = 0,
+        [Parameter(Mandatory = $true)][int]$Width,
+        [Parameter(Mandatory = $true)][int]$Height
+    )
+
+    $card = New-Object System.Windows.Forms.Panel
+    $card.Location = New-Object System.Drawing.Point($X, $Y)
+    $card.Size = New-Object System.Drawing.Size($Width, $Height)
+    $card.BackColor = $script:Theme.BgCard
+    $card.Tag = @{ Title = $Title }
+    $card.Add_Paint({
+        param($sender, $eventArgs)
+        $pen = New-Object System.Drawing.Pen($script:Theme.Border, 1)
+        try {
+            $eventArgs.Graphics.DrawRectangle($pen, 0, 0, $sender.Width - 1, $sender.Height - 1)
+        }
+        finally {
+            $pen.Dispose()
+        }
+    })
+    $card.Add_Resize({ $this.Invalidate() })
+
+    $header = New-Object System.Windows.Forms.Label
+    $header.Text = $Title
+    $header.Font = $script:FontCard
+    $header.ForeColor = $script:Theme.TextPrimary
+    $header.BackColor = $script:Theme.BgCard
+    $header.Location = New-Object System.Drawing.Point(14, 9)
+    $header.Size = New-Object System.Drawing.Size(($Width - 28), 22)
+    $card.Controls.Add($header)
+
+    $divider = New-Object System.Windows.Forms.Panel
+    $divider.BackColor = $script:Theme.Border
+    $divider.Location = New-Object System.Drawing.Point(14, 34)
+    $divider.Size = New-Object System.Drawing.Size(($Width - 28), 1)
+    $card.Controls.Add($divider)
+    return $card
+}
+
+function New-ModernButton {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [int]$X = 0,
+        [int]$Y = 0,
+        [int]$Width = 160,
+        [int]$Height = 36,
+        [ValidateSet('Primary', 'Secondary', 'Danger', 'Nav')]
+        [string]$Variant = 'Secondary'
+    )
+
+    $button = New-Object System.Windows.Forms.Button
+    $button.Text = $Text
+    $button.Location = New-Object System.Drawing.Point($X, $Y)
+    $button.Size = New-Object System.Drawing.Size($Width, $Height)
+    $button.FlatStyle = 'Flat'
+    $button.FlatAppearance.BorderSize = 0
+    $button.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $button.Font = if ($Variant -in @('Primary', 'Nav')) { $script:FontBold } else { $script:FontBody }
+
+    $colors = switch ($Variant) {
+        'Primary' { @{ Bg = $script:Theme.Accent; Hover = $script:Theme.AccentHover; Fg = $script:Theme.TextPrimary } }
+        'Danger' { @{ Bg = $script:Theme.Danger; Hover = $script:Theme.DangerHover; Fg = $script:Theme.TextPrimary } }
+        'Nav' { @{ Bg = $script:Theme.BgSidebar; Hover = $script:Theme.BgNavActive; Fg = $script:Theme.TextMuted } }
+        default { @{ Bg = $script:Theme.Secondary; Hover = $script:Theme.SecHover; Fg = $script:Theme.TextPrimary } }
+    }
+    $button.BackColor = $colors.Bg
+    $button.ForeColor = $colors.Fg
+    $button.Tag = @{ Colors = $colors; Active = $false; Variant = $Variant }
+    if ($Variant -eq 'Nav') {
+        $button.TextAlign = 'MiddleLeft'
+        $button.Padding = New-Object System.Windows.Forms.Padding(18, 0, 0, 0)
+    }
+
+    $button.Add_MouseEnter({
+        if ($this.Enabled -and -not $this.Tag.Active) {
+            $this.BackColor = $this.Tag.Colors.Hover
+        }
+    })
+    $button.Add_MouseLeave({
+        if ($this.Enabled -and -not $this.Tag.Active) {
+            $this.BackColor = $this.Tag.Colors.Bg
+        }
+    })
+    $button.Add_EnabledChanged({
+        if ($this.Enabled) {
+            $this.BackColor = if ($this.Tag.Active) { $script:Theme.BgNavActive } else { $this.Tag.Colors.Bg }
+            $this.ForeColor = $this.Tag.Colors.Fg
+        }
+        else {
+            $this.BackColor = $script:Theme.DisabledBg
+            $this.ForeColor = $script:Theme.DisabledFg
+        }
+    })
+    return $button
+}
+
+function New-DarkCheckBox {
+    param(
+        [Parameter(Mandatory = $true)][string]$Text,
+        [int]$X,
+        [int]$Y,
+        [int]$Width = 320
+    )
+
+    $checkBox = New-Object System.Windows.Forms.CheckBox
+    $checkBox.Text = $Text
+    $checkBox.Location = New-Object System.Drawing.Point($X, $Y)
+    $checkBox.Size = New-Object System.Drawing.Size($Width, 24)
+    $checkBox.Font = $script:FontBody
+    $checkBox.ForeColor = $script:Theme.TextPrimary
+    $checkBox.BackColor = $script:Theme.BgCard
+    $checkBox.UseVisualStyleBackColor = $false
+    return $checkBox
+}
+
+function Enable-DarkComboBox {
+    param([Parameter(Mandatory = $true)][System.Windows.Forms.ComboBox]$Combo)
+
+    $Combo.FlatStyle = 'Flat'
+    $Combo.DrawMode = 'OwnerDrawFixed'
+    $Combo.ItemHeight = 24
+    $Combo.BackColor = $script:Theme.BgMain
+    $Combo.ForeColor = $script:Theme.TextPrimary
+    $Combo.Add_DrawItem({
+        param($sender, $eventArgs)
+        if ($eventArgs.Index -lt 0) { return }
+        $isSelected = ($eventArgs.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0
+        $background = if ($isSelected) { $script:Theme.Accent } else { $script:Theme.BgMain }
+        $backgroundBrush = New-Object System.Drawing.SolidBrush($background)
+        $foregroundBrush = New-Object System.Drawing.SolidBrush($script:Theme.TextPrimary)
+        $stringFormat = New-Object System.Drawing.StringFormat
+        $stringFormat.LineAlignment = [System.Drawing.StringAlignment]::Center
+        try {
+            $eventArgs.Graphics.FillRectangle($backgroundBrush, $eventArgs.Bounds)
+            $item = $sender.Items[$eventArgs.Index]
+            $text = if ($sender.DisplayMember -and $item.PSObject.Properties[$sender.DisplayMember]) {
+                [string]$item.($sender.DisplayMember)
+            }
+            else {
+                [string]$item
+            }
+            $rectangle = New-Object System.Drawing.RectangleF(
+                ($eventArgs.Bounds.X + 6),
+                $eventArgs.Bounds.Y,
+                ($eventArgs.Bounds.Width - 10),
+                $eventArgs.Bounds.Height
+            )
+            $eventArgs.Graphics.DrawString($text, $eventArgs.Font, $foregroundBrush, $rectangle, $stringFormat)
+        }
+        finally {
+            $backgroundBrush.Dispose()
+            $foregroundBrush.Dispose()
+            $stringFormat.Dispose()
+        }
+    })
+}
+
+function New-FlatProgressBar {
+    param([int]$Width = 180, [int]$Height = 6)
+
+    $track = New-Object System.Windows.Forms.Panel
+    $track.Size = New-Object System.Drawing.Size($Width, $Height)
+    $track.BackColor = $script:Theme.Border
+    $fill = New-Object System.Windows.Forms.Panel
+    $fill.Size = New-Object System.Drawing.Size(0, $Height)
+    $fill.BackColor = $script:Theme.Accent
+    $track.Controls.Add($fill)
+    $track.Tag = $fill
+    return $track
+}
+
+function Set-ProgressValue {
+    param([int]$Percent)
+
+    if ($null -eq $script:progressTrack) { return }
+    $clampedPercent = [Math]::Max(0, [Math]::Min(100, $Percent))
+    $script:progressTrack.Tag.Width = [int]($script:progressTrack.ClientSize.Width * ($clampedPercent / 100.0))
+    $script:progressTrack.Refresh()
+}
+
+# ==============================
 # Afisare status
 # ==============================
 
@@ -947,43 +1187,246 @@ function Download-JarFix {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Windows Toolkit'
-$form.Size = New-Object System.Drawing.Size(620, 635)
+$form.Size = New-Object System.Drawing.Size(1020, 680)
+$form.MinimumSize = New-Object System.Drawing.Size(940, 620)
 $form.StartPosition = 'CenterScreen'
-$form.MaximizeBox = $false
-$form.FormBorderStyle = 'FixedSingle'
+$form.MaximizeBox = $true
+$form.FormBorderStyle = 'Sizable'
+$form.BackColor = $script:Theme.BgMain
+$form.Font = $script:FontBody
+Enable-DarkTitleBar -TargetForm $form
 
-$tabs = New-Object System.Windows.Forms.TabControl
-$tabs.Location = New-Object System.Drawing.Point(10, 10)
-$tabs.Size = New-Object System.Drawing.Size(585, 540)
-$form.Controls.Add($tabs)
+$sidebarPanel = New-Object System.Windows.Forms.Panel
+$sidebarPanel.Dock = 'Left'
+$sidebarPanel.Width = 220
+$sidebarPanel.BackColor = $script:Theme.BgSidebar
+
+$contentPanel = New-Object System.Windows.Forms.Panel
+$contentPanel.Dock = 'Fill'
+$contentPanel.BackColor = $script:Theme.BgMain
+
+$footerPanel = New-Object System.Windows.Forms.Panel
+$footerPanel.Dock = 'Bottom'
+$footerPanel.Height = 68
+$footerPanel.BackColor = $script:Theme.BgSidebar
+
+$footerDivider = New-Object System.Windows.Forms.Panel
+$footerDivider.Dock = 'Top'
+$footerDivider.Height = 1
+$footerDivider.BackColor = $script:Theme.Border
+$footerPanel.Controls.Add($footerDivider)
+
+$script:pageHeader = New-Object System.Windows.Forms.Panel
+$script:pageHeader.Dock = 'Top'
+$script:pageHeader.Height = 70
+$script:pageHeader.BackColor = $script:Theme.BgMain
+
+$script:pageTitleLabel = New-Object System.Windows.Forms.Label
+$script:pageTitleLabel.Font = $script:FontTitle
+$script:pageTitleLabel.ForeColor = $script:Theme.TextPrimary
+$script:pageTitleLabel.Location = New-Object System.Drawing.Point(28, 10)
+$script:pageTitleLabel.Size = New-Object System.Drawing.Size(700, 28)
+$script:pageHeader.Controls.Add($script:pageTitleLabel)
+
+$script:pageSubtitleLabel = New-Object System.Windows.Forms.Label
+$script:pageSubtitleLabel.Font = $script:FontSmall
+$script:pageSubtitleLabel.ForeColor = $script:Theme.TextMuted
+$script:pageSubtitleLabel.Location = New-Object System.Drawing.Point(30, 40)
+$script:pageSubtitleLabel.Size = New-Object System.Drawing.Size(740, 20)
+$script:pageHeader.Controls.Add($script:pageSubtitleLabel)
+
+$headerDivider = New-Object System.Windows.Forms.Panel
+$headerDivider.Dock = 'Bottom'
+$headerDivider.Height = 1
+$headerDivider.BackColor = $script:Theme.Border
+$script:pageHeader.Controls.Add($headerDivider)
+
+$script:pageHost = New-Object System.Windows.Forms.Panel
+$script:pageHost.Dock = 'Fill'
+$script:pageHost.BackColor = $script:Theme.BgMain
+$contentPanel.Controls.Add($script:pageHost)
+$contentPanel.Controls.Add($script:pageHeader)
+
+$script:statusLabel = New-Object System.Windows.Forms.Label
+$script:statusLabel.Text = 'Ready'
+$script:statusLabel.Font = $script:FontSmall
+$script:statusLabel.ForeColor = $script:Theme.TextMuted
+$script:statusLabel.Location = New-Object System.Drawing.Point(235, 10)
+$script:statusLabel.Size = New-Object System.Drawing.Size(145, 22)
+$footerPanel.Controls.Add($script:statusLabel)
+
+$script:progressTrack = New-FlatProgressBar -Width 140 -Height 6
+$script:progressTrack.Location = New-Object System.Drawing.Point(235, 43)
+$footerPanel.Controls.Add($script:progressTrack)
+
+$script:footerActionHost = New-Object System.Windows.Forms.Panel
+$script:footerActionHost.Location = New-Object System.Drawing.Point(390, 5)
+$script:footerActionHost.Size = New-Object System.Drawing.Size(620, 58)
+$script:footerActionHost.Anchor = 'Top, Right, Bottom'
+$script:footerActionHost.BackColor = $script:Theme.BgSidebar
+$footerPanel.Controls.Add($script:footerActionHost)
+
+$script:footerInstallPanel = New-Object System.Windows.Forms.Panel
+$script:footerInstallPanel.Dock = 'Fill'
+$script:footerInstallPanel.BackColor = $script:Theme.BgSidebar
+$script:footerInstallPanel.Visible = $false
+$script:footerActionHost.Controls.Add($script:footerInstallPanel)
+
+$script:footerAppServicePanel = New-Object System.Windows.Forms.Panel
+$script:footerAppServicePanel.Dock = 'Fill'
+$script:footerAppServicePanel.BackColor = $script:Theme.BgSidebar
+$script:footerAppServicePanel.Visible = $false
+$script:footerActionHost.Controls.Add($script:footerAppServicePanel)
+
+$footerPanel.Add_Resize({
+    $script:footerActionHost.Width = [Math]::Max(500, ($this.ClientSize.Width - 390))
+    $script:footerActionHost.Left = $this.ClientSize.Width - $script:footerActionHost.Width
+})
+$form.Controls.Add($contentPanel)
+$form.Controls.Add($sidebarPanel)
+$form.Controls.Add($footerPanel)
+
+$sidebarTitle = New-Object System.Windows.Forms.Label
+$sidebarTitle.Text = 'WINDOWS TOOLKIT'
+$sidebarTitle.Font = $script:FontCard
+$sidebarTitle.ForeColor = $script:Theme.TextPrimary
+$sidebarTitle.Location = New-Object System.Drawing.Point(18, 22)
+$sidebarTitle.Size = New-Object System.Drawing.Size(190, 25)
+$sidebarPanel.Controls.Add($sidebarTitle)
+
+$sidebarSubtitle = New-Object System.Windows.Forms.Label
+$sidebarSubtitle.Text = 'PC maintenance'
+$sidebarSubtitle.Font = $script:FontSmall
+$sidebarSubtitle.ForeColor = $script:Theme.TextMuted
+$sidebarSubtitle.Location = New-Object System.Drawing.Point(18, 48)
+$sidebarSubtitle.Size = New-Object System.Drawing.Size(190, 20)
+$sidebarPanel.Controls.Add($sidebarSubtitle)
+
+$script:navButtons = @{}
+$script:ToolkitPages = @{}
+$script:navIndicator = New-Object System.Windows.Forms.Panel
+$script:navIndicator.Size = New-Object System.Drawing.Size(3, 42)
+$script:navIndicator.BackColor = $script:Theme.Accent
+$sidebarPanel.Controls.Add($script:navIndicator)
+
+function New-ToolkitPage {
+    param(
+        [Parameter(Mandatory = $true)][string]$PageKey,
+        [Parameter(Mandatory = $true)][string]$Title,
+        [Parameter(Mandatory = $true)][string]$Subtitle
+    )
+
+    $page = New-Object System.Windows.Forms.Panel
+    $page.Dock = 'Fill'
+    $page.AutoScroll = $true
+    $page.BackColor = $script:Theme.BgMain
+    $page.Visible = $false
+    $script:pageHost.Controls.Add($page)
+    $script:ToolkitPages[$PageKey] = @{
+        Panel = $page
+        Title = $Title
+        Subtitle = $Subtitle
+    }
+    return $page
+}
+
+function Select-ToolkitPage {
+    param([Parameter(Mandatory = $true)][string]$PageKey)
+
+    if (-not $script:ToolkitPages.ContainsKey($PageKey)) {
+        throw "Pagina UI necunoscuta: $PageKey."
+    }
+
+    foreach ($key in $script:ToolkitPages.Keys) {
+        $script:ToolkitPages[$key].Panel.Visible = ($key -eq $PageKey)
+    }
+    foreach ($key in $script:navButtons.Keys) {
+        $button = $script:navButtons[$key]
+        $isActive = ($key -eq $PageKey)
+        $button.Tag.Active = $isActive
+        $button.BackColor = if ($isActive) { $script:Theme.BgNavActive } else { $script:Theme.BgSidebar }
+        $button.ForeColor = if ($isActive) { $script:Theme.TextPrimary } else { $script:Theme.TextMuted }
+        if ($isActive) {
+            $script:navIndicator.Location = New-Object System.Drawing.Point(0, $button.Top)
+        }
+    }
+
+    $pageInfo = $script:ToolkitPages[$PageKey]
+    $script:pageTitleLabel.Text = $pageInfo.Title
+    $script:pageSubtitleLabel.Text = $pageInfo.Subtitle
+    $script:footerInstallPanel.Visible = ($PageKey -eq 'InstallApps')
+    $script:footerAppServicePanel.Visible = ($PageKey -eq 'AppService')
+    $script:currentPageKey = $PageKey
+}
+
+$navItems = @(
+    [PSCustomObject]@{ Key = 'InstallApps'; Text = 'Install Apps' },
+    [PSCustomObject]@{ Key = 'Tweaks'; Text = 'Tweaks' },
+    [PSCustomObject]@{ Key = 'Service'; Text = 'Service' },
+    [PSCustomObject]@{ Key = 'AppService'; Text = 'App Service' },
+    [PSCustomObject]@{ Key = 'WindowsOffice'; Text = 'Windows / Office' }
+)
+for ($navIndex = 0; $navIndex -lt $navItems.Count; $navIndex++) {
+    $navItem = $navItems[$navIndex]
+    $navButton = New-ModernButton `
+        -Text $navItem.Text `
+        -X 16 `
+        -Y (92 + ($navIndex * 50)) `
+        -Width 188 `
+        -Height 42 `
+        -Variant 'Nav'
+    $navButton.Tag.PageKey = $navItem.Key
+    $script:navButtons[$navItem.Key] = $navButton
+    $sidebarPanel.Controls.Add($navButton)
+    $navButton.Add_Click({
+        Select-ToolkitPage -PageKey $this.Tag.PageKey
+    })
+}
+$script:navIndicator.BringToFront()
+
+$isAdministrator = [Security.Principal.WindowsPrincipal]::new(
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$adminIndicator = New-Object System.Windows.Forms.Label
+$adminIndicator.Text = if ($isAdministrator) { '● Administrator' } else { '● Standard User' }
+$adminIndicator.ForeColor = if ($isAdministrator) { $script:Theme.Ok } else { $script:Theme.Warn }
+$adminIndicator.Font = $script:FontSmall
+$adminIndicator.Location = New-Object System.Drawing.Point(18, 0)
+$adminIndicator.Size = New-Object System.Drawing.Size(190, 24)
+$adminIndicator.Anchor = 'Left, Bottom'
+$sidebarPanel.Controls.Add($adminIndicator)
+$sidebarPanel.Add_Resize({
+    $adminIndicator.Top = $this.ClientSize.Height - 38
+})
 
 # 1. Install Apps
-$tabApps = New-Object System.Windows.Forms.TabPage
-$tabApps.Text = 'Install Apps'
-[void]$tabs.TabPages.Add($tabApps)
+$tabApps = New-ToolkitPage `
+    -PageKey 'InstallApps' `
+    -Title 'Install Apps' `
+    -Subtitle 'Alege aplicatiile dorite; descarcarile si instalarile sunt raportate in bara de stare.'
 
 $appList = @(
-    [PSCustomObject]@{ Name = 'Google Chrome'; Id = 'Google.Chrome'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web pentru site-uri, conturi si aplicatii online.' },
-    [PSCustomObject]@{ Name = 'Brave'; Id = 'Brave.Brave'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web axat pe confidentialitate, cu blocarea integrata a reclamelor si trackerelor.' },
-    [PSCustomObject]@{ Name = 'Adobe Acrobat Reader'; Id = 'Adobe.Acrobat.Reader.64-bit'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide, citeste, semneaza si adnoteaza documente PDF.' },
-    [PSCustomObject]@{ Name = 'TeamViewer'; Id = 'TeamViewer.TeamViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces si asistenta la distanta pentru conectarea la alte calculatoare. Foloseste-l doar cu persoane de incredere.' },
-    [PSCustomObject]@{ Name = 'UltraViewer'; Id = 'DucFabulous.UltraViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Aplicatie de control si asistenta la distanta pentru calculatoare Windows.' },
-    [PSCustomObject]@{ Name = 'AnyDesk'; Id = 'AnyDesk.AnyDesk'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces la distanta si suport tehnic pentru alte dispozitive. Acorda acces numai persoanelor de incredere.' },
-    [PSCustomObject]@{ Name = 'WinRAR'; Id = 'RARLab.WinRAR'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide si creeaza arhive, inclusiv RAR si ZIP.' },
-    [PSCustomObject]@{ Name = 'VLC Media Player'; Id = 'VideoLAN.VLC'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda majoritatea formatelor video si audio fara pachete suplimentare de codec-uri.' },
-    [PSCustomObject]@{ Name = '7-Zip'; Id = '7zip.7zip'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Arhiveaza si extrage fisiere, inclusiv formate 7z si ZIP.' },
-    [PSCustomObject]@{ Name = 'Spotify'; Id = 'Spotify.Spotify'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda muzica, podcasturi si alte continuturi audio online.' },
-    [PSCustomObject]@{ Name = 'Notepad++'; Id = 'Notepad++.Notepad++'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Editor de text si cod sursa cu evidentierea sintaxei si functii pentru programare.' },
-    [PSCustomObject]@{ Name = 'Java 8 x64 (Temurin JRE)'; JavaVersion = '8'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 8 x64 Temurin JRE in Downloads.' },
-    [PSCustomObject]@{ Name = 'Java 11 x64 (Temurin JRE)'; JavaVersion = '11'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 11 x64 Temurin JRE in Downloads.' },
-    [PSCustomObject]@{ Name = 'Java 17 x64 (Temurin JRE)'; JavaVersion = '17'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 17 x64 Temurin JRE in Downloads.' },
-    [PSCustomObject]@{ Name = 'Java 21 x64 (Temurin JRE)'; JavaVersion = '21'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 21 x64 Temurin JRE in Downloads.' },
-    [PSCustomObject]@{ Name = 'JarFix'; JavaVersion = ''; Id = ''; Architecture = ''; Kind = 'JarFix'; Url = 'https://johann.loefflmann.net/downloads/jarfix.exe'; Description = 'Descarca JarFix in Downloads si repara asocierea fisierelor .jar.' },
-    [PSCustomObject]@{ Name = 'Google Earth Pro'; Id = 'Google.EarthPro'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Exploreaza globul cu imagini satelitare, harti si instrumente geografice.' },
-    [PSCustomObject]@{ Name = 'Winamp'; Id = 'Winamp.Winamp'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Player audio pentru colectii muzicale si redare de fisiere locale.' },
-    [PSCustomObject]@{ Name = 'Malwarebytes'; Id = 'Malwarebytes.Malwarebytes'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Scaneaza si ajuta la eliminarea malware-ului si a altor programe nedorite.' },
-    [PSCustomObject]@{ Name = 'Steam'; Id = 'Valve.Steam'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Platforma pentru cumpararea, descarcarea si lansarea jocurilor pentru PC.' },
-    [PSCustomObject]@{ Name = 'Microsoft App Installer (winget)'; Id = ''; Architecture = ''; Kind = 'AppInstaller'; Url = ''; Description = 'Instaleaza sau configureaza managerul oficial winget necesar pentru instalarea aplicatiilor. Necesita Windows 10 versiunea 1809 (build 17763) sau mai nou.' }
+    [PSCustomObject]@{ Name = 'Google Chrome'; Category = 'Browsere'; Id = 'Google.Chrome'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web pentru site-uri, conturi si aplicatii online.' },
+    [PSCustomObject]@{ Name = 'Brave'; Category = 'Browsere'; Id = 'Brave.Brave'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web axat pe confidentialitate, cu blocarea integrata a reclamelor si trackerelor.' },
+    [PSCustomObject]@{ Name = 'Adobe Acrobat Reader'; Category = 'Arhivare, PDF & text'; Id = 'Adobe.Acrobat.Reader.64-bit'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide, citeste, semneaza si adnoteaza documente PDF.' },
+    [PSCustomObject]@{ Name = 'TeamViewer'; Category = 'Acces la distanta'; Id = 'TeamViewer.TeamViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces si asistenta la distanta pentru conectarea la alte calculatoare. Foloseste-l doar cu persoane de incredere.' },
+    [PSCustomObject]@{ Name = 'UltraViewer'; Category = 'Acces la distanta'; Id = 'DucFabulous.UltraViewer'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Aplicatie de control si asistenta la distanta pentru calculatoare Windows.' },
+    [PSCustomObject]@{ Name = 'AnyDesk'; Category = 'Acces la distanta'; Id = 'AnyDesk.AnyDesk'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Acces la distanta si suport tehnic pentru alte dispozitive. Acorda acces numai persoanelor de incredere.' },
+    [PSCustomObject]@{ Name = 'WinRAR'; Category = 'Arhivare, PDF & text'; Id = 'RARLab.WinRAR'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Deschide si creeaza arhive, inclusiv RAR si ZIP.' },
+    [PSCustomObject]@{ Name = 'VLC Media Player'; Category = 'Media & gaming'; Id = 'VideoLAN.VLC'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda majoritatea formatelor video si audio fara pachete suplimentare de codec-uri.' },
+    [PSCustomObject]@{ Name = '7-Zip'; Category = 'Arhivare, PDF & text'; Id = '7zip.7zip'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Arhiveaza si extrage fisiere, inclusiv formate 7z si ZIP.' },
+    [PSCustomObject]@{ Name = 'Spotify'; Category = 'Media & gaming'; Id = 'Spotify.Spotify'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Reda muzica, podcasturi si alte continuturi audio online.' },
+    [PSCustomObject]@{ Name = 'Notepad++'; Category = 'Arhivare, PDF & text'; Id = 'Notepad++.Notepad++'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Editor de text si cod sursa cu evidentierea sintaxei si functii pentru programare.' },
+    [PSCustomObject]@{ Name = 'Java 8 x64 (Temurin JRE)'; Category = 'Java runtime & reparatii'; JavaVersion = '8'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 8 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'Java 11 x64 (Temurin JRE)'; Category = 'Java runtime & reparatii'; JavaVersion = '11'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 11 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'Java 17 x64 (Temurin JRE)'; Category = 'Java runtime & reparatii'; JavaVersion = '17'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 17 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'Java 21 x64 (Temurin JRE)'; Category = 'Java runtime & reparatii'; JavaVersion = '21'; Id = ''; Architecture = 'x64'; Kind = 'JavaDownload'; Url = ''; Description = 'Descarca installerul Java 21 x64 Temurin JRE in Downloads.' },
+    [PSCustomObject]@{ Name = 'JarFix'; Category = 'Java runtime & reparatii'; JavaVersion = ''; Id = ''; Architecture = ''; Kind = 'JarFix'; Url = 'https://johann.loefflmann.net/downloads/jarfix.exe'; Description = 'Descarca JarFix in Downloads si repara asocierea fisierelor .jar.' },
+    [PSCustomObject]@{ Name = 'Google Earth Pro'; Category = 'Sistem, harti & securitate'; Id = 'Google.EarthPro'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Exploreaza globul cu imagini satelitare, harti si instrumente geografice.' },
+    [PSCustomObject]@{ Name = 'Winamp'; Category = 'Media & gaming'; Id = 'Winamp.Winamp'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Player audio pentru colectii muzicale si redare de fisiere locale.' },
+    [PSCustomObject]@{ Name = 'Malwarebytes'; Category = 'Sistem, harti & securitate'; Id = 'Malwarebytes.Malwarebytes'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Scaneaza si ajuta la eliminarea malware-ului si a altor programe nedorite.' },
+    [PSCustomObject]@{ Name = 'Steam'; Category = 'Media & gaming'; Id = 'Valve.Steam'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Platforma pentru cumpararea, descarcarea si lansarea jocurilor pentru PC.' },
+    [PSCustomObject]@{ Name = 'Microsoft App Installer (winget)'; Category = 'Sistem, harti & securitate'; Id = ''; Architecture = ''; Kind = 'AppInstaller'; Url = ''; Description = 'Instaleaza sau configureaza managerul oficial winget necesar pentru instalarea aplicatiilor. Necesita Windows 10 versiunea 1809 (build 17763) sau mai nou.' }
 )
 
 $appToolTip = New-Object System.Windows.Forms.ToolTip
@@ -993,40 +1436,106 @@ $appToolTip.ReshowDelay = 100
 $appToolTip.ShowAlways = $true
 
 $appChecks = @()
-$leftColumnCount = [int][Math]::Ceiling($appList.Count / 2)
+$script:appCategoryCards = @()
+$script:appChecks = @()
 
-for ($i = 0; $i -lt $appList.Count; $i++) {
-    if ($i -lt $leftColumnCount) {
-        $columnX = 20
-        $row = $i
+$selectAllAppsButton = New-ModernButton -Text 'Select All' -Width 96 -Height 36 -Variant 'Secondary'
+$selectAllAppsButton.Location = New-Object System.Drawing.Point(0, 10)
+$script:footerInstallPanel.Controls.Add($selectAllAppsButton)
+
+$appSelectionCountLabel = New-Object System.Windows.Forms.Label
+$appSelectionCountLabel.Text = "0 / $($appList.Count) selectate"
+$appSelectionCountLabel.Font = $script:FontSmall
+$appSelectionCountLabel.ForeColor = $script:Theme.TextMuted
+$appSelectionCountLabel.Location = New-Object System.Drawing.Point(106, 18)
+$appSelectionCountLabel.Size = New-Object System.Drawing.Size(150, 22)
+$script:footerInstallPanel.Controls.Add($appSelectionCountLabel)
+$script:appSelectionCountLabel = $appSelectionCountLabel
+
+$installButton = New-ModernButton -Text 'Install Selected' -Width 150 -Height 38 -Variant 'Primary'
+$installButton.Top = 9
+$installButton.Anchor = 'Top,Right'
+$script:footerInstallPanel.Controls.Add($installButton)
+$script:footerInstallPanel.Add_Resize({
+    $installButton.Left = $this.ClientSize.Width - $installButton.Width - 8
+})
+
+function Update-AppSelectionFooter {
+    $selectedCount = @($script:appChecks | Where-Object { $_.Checked }).Count
+    $script:appSelectionCountLabel.Text = "$selectedCount / $($script:appChecks.Count) selectate"
+    $script:appSelectionCountLabel.AccessibleDescription = if ($selectedCount -eq $script:appChecks.Count) {
+        'Deselecteaza toate aplicatiile'
     }
     else {
-        $columnX = 300
-        $row = $i - $leftColumnCount
+        'Selecteaza toate aplicatiile'
     }
-
-    $app = $appList[$i]
-    $check = New-Object System.Windows.Forms.CheckBox
-    $check.Text = $app.Name
-    $check.Tag = $app
-    $check.Location = New-Object System.Drawing.Point(
-        $columnX,
-        (15 + ($row * 32))
-    )
-    $check.Size = New-Object System.Drawing.Size(260, 24)
-    $check.UseVisualStyleBackColor = $true
-
-    $tabApps.Controls.Add($check)
-    $appToolTip.SetToolTip($check, $app.Description)
-    $appChecks += $check
-
+    $selectAllAppsButton.Text = if ($selectedCount -eq $script:appChecks.Count) { 'Deselect All' } else { 'Select All' }
 }
 
-$installButton = New-Object System.Windows.Forms.Button
-$installButton.Text = 'Install Selected'
-$installButton.Size = New-Object System.Drawing.Size(160, 38)
-$installButton.Location = New-Object System.Drawing.Point(205, 350)
-$tabApps.Controls.Add($installButton)
+$selectAllAppsButton.Add_Click({
+    $selectAll = @($script:appChecks | Where-Object { $_.Checked }).Count -lt $script:appChecks.Count
+    foreach ($checkBox in $script:appChecks) {
+        $checkBox.Checked = $selectAll
+    }
+    Update-AppSelectionFooter
+})
+
+$categoryLayout = @(
+    [PSCustomObject]@{ Name = 'Browsere'; Column = 0 },
+    [PSCustomObject]@{ Name = 'Media & gaming'; Column = 0 },
+    [PSCustomObject]@{ Name = 'Arhivare, PDF & text'; Column = 0 },
+    [PSCustomObject]@{ Name = 'Java runtime & reparatii'; Column = 1 },
+    [PSCustomObject]@{ Name = 'Acces la distanta'; Column = 1 },
+    [PSCustomObject]@{ Name = 'Sistem, harti & securitate'; Column = 1 }
+)
+$categoryTop = @(15, 15)
+foreach ($category in $categoryLayout) {
+    $categoryApps = @($appList | Where-Object { $_.Category -eq $category.Name })
+    $cardHeight = 50 + ($categoryApps.Count * 30)
+    $card = New-CardPanel -Title $category.Name -X 20 -Y $categoryTop[$category.Column] -Width 340 -Height $cardHeight
+    $tabApps.Controls.Add($card)
+
+    $categoryChecks = @()
+    for ($appIndex = 0; $appIndex -lt $categoryApps.Count; $appIndex++) {
+        $app = $categoryApps[$appIndex]
+        $check = New-DarkCheckBox -Text $app.Name -X 14 -Y (44 + ($appIndex * 30)) -Width 312
+        $check.Tag = $app
+        $check.Add_CheckedChanged({ Update-AppSelectionFooter })
+        $card.Controls.Add($check)
+        $appToolTip.SetToolTip($check, $app.Description)
+        $appChecks += $check
+        $categoryChecks += $check
+    }
+
+    $script:appCategoryCards += [PSCustomObject]@{
+        Panel = $card
+        Column = $category.Column
+        Top = $categoryTop[$category.Column]
+        Checks = $categoryChecks
+    }
+    $categoryTop[$category.Column] += $cardHeight + 12
+}
+$script:appChecks = $appChecks
+
+function Set-AppCategoryCardLayout {
+    $pageWidth = $tabApps.ClientSize.Width
+    if ($pageWidth -le 0) {
+        $pageWidth = $form.ClientSize.Width - $sidebarPanel.Width
+    }
+    $cardWidth = [Math]::Max(280, [int][Math]::Floor(($pageWidth - 60) / 2))
+    foreach ($cardInfo in $script:appCategoryCards) {
+        $cardInfo.Panel.Left = 20 + ($cardInfo.Column * ($cardWidth + 20))
+        $cardInfo.Panel.Width = $cardWidth
+        $cardInfo.Panel.Controls[0].Width = $cardWidth - 28
+        $cardInfo.Panel.Controls[1].Width = $cardWidth - 28
+        foreach ($checkBox in $cardInfo.Checks) {
+            $checkBox.Width = $cardWidth - 28
+        }
+    }
+}
+$tabApps.Add_Resize({ Set-AppCategoryCardLayout })
+Set-AppCategoryCardLayout
+Update-AppSelectionFooter
 
 $installButton.Add_Click({
     $selected = @(
@@ -1118,20 +1627,21 @@ try {
 })
 
 # 2. Tweaks
-$tabPerformance = New-Object System.Windows.Forms.TabPage
-$tabPerformance.Text = 'Tweaks'
-$tabPerformance.AutoScroll = $true
-[void]$tabs.TabPages.Add($tabPerformance)
+$tabPerformance = New-ToolkitPage `
+    -PageKey 'Tweaks' `
+    -Title 'Tweaks' `
+    -Subtitle 'Performanta, teme si optiuni pentru Windows.'
+
+$tweakPowerCard = New-CardPanel -Title 'Performanta si alimentare' -X 20 -Y 15 -Width 700 -Height 245
+$tweakThemeCard = New-CardPanel -Title 'Tema Windows si aplicatii' -X 20 -Y 275 -Width 700 -Height 145
+$tweakMenuCard = New-CardPanel -Title 'Meniu contextual Windows 11' -X 20 -Y 435 -Width 700 -Height 140
+$tabPerformance.Controls.Add($tweakPowerCard)
+$tabPerformance.Controls.Add($tweakThemeCard)
+$tabPerformance.Controls.Add($tweakMenuCard)
 
 # ==================================================
 # Tema Windows
 # ==================================================
-
-$themeGroup = New-Object System.Windows.Forms.GroupBox
-$themeGroup.Text = 'Tema Windows si aplicatii'
-$themeGroup.Location = New-Object System.Drawing.Point(20, 305)
-$themeGroup.Size = New-Object System.Drawing.Size(545, 110)
-$tabPerformance.Controls.Add($themeGroup)
 
 function Set-WindowsTheme {
     param(
@@ -1226,38 +1736,30 @@ public static class WindowsToolkitThemeRefresh
     }
 }
 
-$darkThemeButton = New-Object System.Windows.Forms.Button
-$darkThemeButton.Text = 'Dark - tot'
-$darkThemeButton.Location = New-Object System.Drawing.Point(10, 25)
-$darkThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$themeGroup.Controls.Add($darkThemeButton)
+$darkThemeButton = New-ModernButton -Text 'Dark - tot' -Width 320 -Height 34 -Variant 'Secondary'
+$darkThemeButton.Location = New-Object System.Drawing.Point(14, 46)
+$tweakThemeCard.Controls.Add($darkThemeButton)
 $darkThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Dark' -AppsUseLightTheme 0 -SystemUsesLightTheme 0
 })
 
-$lightThemeButton = New-Object System.Windows.Forms.Button
-$lightThemeButton.Text = 'Light - tot'
-$lightThemeButton.Location = New-Object System.Drawing.Point(275, 25)
-$lightThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$themeGroup.Controls.Add($lightThemeButton)
+$lightThemeButton = New-ModernButton -Text 'Light - tot' -Width 320 -Height 34 -Variant 'Secondary'
+$lightThemeButton.Location = New-Object System.Drawing.Point(360, 46)
+$tweakThemeCard.Controls.Add($lightThemeButton)
 $lightThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Light' -AppsUseLightTheme 1 -SystemUsesLightTheme 1
 })
 
-$darkAppsThemeButton = New-Object System.Windows.Forms.Button
-$darkAppsThemeButton.Text = 'Dark apps / Light Windows'
-$darkAppsThemeButton.Location = New-Object System.Drawing.Point(10, 64)
-$darkAppsThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$themeGroup.Controls.Add($darkAppsThemeButton)
+$darkAppsThemeButton = New-ModernButton -Text 'Dark apps / Light Windows' -Width 320 -Height 34 -Variant 'Secondary'
+$darkAppsThemeButton.Location = New-Object System.Drawing.Point(14, 86)
+$tweakThemeCard.Controls.Add($darkAppsThemeButton)
 $darkAppsThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Dark apps / Light Windows' -AppsUseLightTheme 0 -SystemUsesLightTheme 1
 })
 
-$darkSystemThemeButton = New-Object System.Windows.Forms.Button
-$darkSystemThemeButton.Text = 'Light apps / Dark Windows'
-$darkSystemThemeButton.Location = New-Object System.Drawing.Point(275, 64)
-$darkSystemThemeButton.Size = New-Object System.Drawing.Size(250, 32)
-$themeGroup.Controls.Add($darkSystemThemeButton)
+$darkSystemThemeButton = New-ModernButton -Text 'Light apps / Dark Windows' -Width 320 -Height 34 -Variant 'Secondary'
+$darkSystemThemeButton.Location = New-Object System.Drawing.Point(360, 86)
+$tweakThemeCard.Controls.Add($darkSystemThemeButton)
 $darkSystemThemeButton.Add_Click({
     Set-WindowsTheme -ThemeName 'Light apps / Dark Windows' -AppsUseLightTheme 1 -SystemUsesLightTheme 0
 })
@@ -1272,10 +1774,12 @@ $windowsBuild = 0
 [void][int]::TryParse([string]$os.BuildNumber, [ref]$windowsBuild)
 
 $oldMenuLabel = New-Object System.Windows.Forms.Label
-$oldMenuLabel.Text = 'Windows 11 context menu:'
-$oldMenuLabel.Location = New-Object System.Drawing.Point(25, 425)
-$oldMenuLabel.AutoSize = $true
-$tabPerformance.Controls.Add($oldMenuLabel)
+$oldMenuLabel.Text = 'Schimba meniul contextual intre varianta clasica si cea noua.'
+$oldMenuLabel.Location = New-Object System.Drawing.Point(14, 43)
+$oldMenuLabel.Size = New-Object System.Drawing.Size(660, 22)
+$oldMenuLabel.Font = $script:FontSmall
+$oldMenuLabel.ForeColor = $script:Theme.TextMuted
+$tweakMenuCard.Controls.Add($oldMenuLabel)
 
 $oldMenuInfoLabel = New-Object System.Windows.Forms.Label
 $oldMenuInfoLabel.Text = if ($windowsBuild -ge 22000) {
@@ -1284,9 +1788,11 @@ $oldMenuInfoLabel.Text = if ($windowsBuild -ge 22000) {
 else {
     'Optiunile sunt doar pentru Windows 11; Windows 10 foloseste deja meniul clasic.'
 }
-$oldMenuInfoLabel.Location = New-Object System.Drawing.Point(25, 445)
-$oldMenuInfoLabel.AutoSize = $true
-$tabPerformance.Controls.Add($oldMenuInfoLabel)
+$oldMenuInfoLabel.Location = New-Object System.Drawing.Point(14, 64)
+$oldMenuInfoLabel.Size = New-Object System.Drawing.Size(660, 24)
+$oldMenuInfoLabel.Font = $script:FontSmall
+$oldMenuInfoLabel.ForeColor = $script:Theme.TextMuted
+$tweakMenuCard.Controls.Add($oldMenuInfoLabel)
 
 function Restart-ExplorerForMenuChange {
     $currentSessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
@@ -1429,12 +1935,10 @@ function Set-Windows11ContextMenu {
     }
 }
 
-$oldMenuButton = New-Object System.Windows.Forms.Button
-$oldMenuButton.Text = 'Activeaza meniul clasic'
-$oldMenuButton.Location = New-Object System.Drawing.Point(25, 465)
-$oldMenuButton.Size = New-Object System.Drawing.Size(165, 38)
+$oldMenuButton = New-ModernButton -Text 'Activeaza meniul clasic' -Width 250 -Height 34 -Variant 'Secondary'
+$oldMenuButton.Location = New-Object System.Drawing.Point(14, 91)
 $oldMenuButton.Enabled = $windowsBuild -ge 22000
-$tabPerformance.Controls.Add($oldMenuButton)
+$tweakMenuCard.Controls.Add($oldMenuButton)
 
 $oldMenuButton.Add_Click({
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
@@ -1476,12 +1980,10 @@ $oldMenuButton.Add_Click({
     }
 })
 
-$restoreMenuButton = New-Object System.Windows.Forms.Button
-$restoreMenuButton.Text = 'Meniu nou Windows 11'
-$restoreMenuButton.Location = New-Object System.Drawing.Point(190, 465)
-$restoreMenuButton.Size = New-Object System.Drawing.Size(175, 38)
+$restoreMenuButton = New-ModernButton -Text 'Meniu nou Windows 11' -Width 250 -Height 34 -Variant 'Secondary'
+$restoreMenuButton.Location = New-Object System.Drawing.Point(280, 91)
 $restoreMenuButton.Enabled = $windowsBuild -ge 22000
-$tabPerformance.Controls.Add($restoreMenuButton)
+$tweakMenuCard.Controls.Add($restoreMenuButton)
 
 $restoreMenuButton.Add_Click({
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
@@ -1529,16 +2031,20 @@ $restoreMenuButton.Add_Click({
 # Performance and system controls share the Tweaks tab.
 
 $performanceLabel = New-Object System.Windows.Forms.Label
-$performanceLabel.Text = 'Tweaks pentru performanta, alimentare si baterie:'
-$performanceLabel.Location = New-Object System.Drawing.Point(25, 25)
-$performanceLabel.AutoSize = $true
-$tabPerformance.Controls.Add($performanceLabel)
+$performanceLabel.Text = 'Profiluri de alimentare si comportamentul ecranului.'
+$performanceLabel.Location = New-Object System.Drawing.Point(14, 42)
+$performanceLabel.Size = New-Object System.Drawing.Size(660, 20)
+$performanceLabel.Font = $script:FontBody
+$performanceLabel.ForeColor = $script:Theme.TextPrimary
+$tweakPowerCard.Controls.Add($performanceLabel)
 
 $performanceInfoLabel = New-Object System.Windows.Forms.Label
 $performanceInfoLabel.Text = 'Maximum Performance activeaza planul Ultimate (poate consuma mai multa baterie). Never modifica doar setarile la priza.'
-$performanceInfoLabel.Location = New-Object System.Drawing.Point(25, 45)
-$performanceInfoLabel.Size = New-Object System.Drawing.Size(530, 32)
-$tabPerformance.Controls.Add($performanceInfoLabel)
+$performanceInfoLabel.Location = New-Object System.Drawing.Point(14, 64)
+$performanceInfoLabel.Size = New-Object System.Drawing.Size(670, 30)
+$performanceInfoLabel.Font = $script:FontSmall
+$performanceInfoLabel.ForeColor = $script:Theme.TextMuted
+$tweakPowerCard.Controls.Add($performanceInfoLabel)
 
 # ==================================================
 # Backup si utilitare pentru setarile de alimentare
@@ -1811,11 +2317,9 @@ Restore-PowerTimeoutValues -Backup $props
 # Maximum Performance
 # ==================================================
 
-$maxButton = New-Object System.Windows.Forms.Button
-$maxButton.Text = 'Maximum Performance'
-$maxButton.Location = New-Object System.Drawing.Point(25, 85)
-$maxButton.Size = New-Object System.Drawing.Size(190, 40)
-$tabPerformance.Controls.Add($maxButton)
+$maxButton = New-ModernButton -Text 'Maximum Performance' -Width 210 -Height 34 -Variant 'Secondary'
+$maxButton.Location = New-Object System.Drawing.Point(14, 102)
+$tweakPowerCard.Controls.Add($maxButton)
 
 $maxButton.Add_Click({
     try {
@@ -1875,11 +2379,9 @@ Show-Status "$activePerformancePlan este activ. Oprirea automata a ecranului si 
 # Recommended Settings (Balanced)
 # ==================================================
 
-$balancedButton = New-Object System.Windows.Forms.Button
-$balancedButton.Text = 'Recommended Settings'
-$balancedButton.Location = New-Object System.Drawing.Point(230, 85)
-$balancedButton.Size = New-Object System.Drawing.Size(190, 40)
-$tabPerformance.Controls.Add($balancedButton)
+$balancedButton = New-ModernButton -Text 'Recommended Settings' -Width 210 -Height 34 -Variant 'Secondary'
+$balancedButton.Location = New-Object System.Drawing.Point(236, 102)
+$tweakPowerCard.Controls.Add($balancedButton)
 
 $balancedButton.Add_Click({
     try {
@@ -1926,17 +2428,17 @@ if (Test-HasBattery) {
 # Never turn off while plugged in
 # ==================================================
 
-$pluggedNeverButton = New-Object System.Windows.Forms.Button
-$pluggedNeverButton.Text = 'Never (plugged in only)'
-$pluggedNeverButton.Location = New-Object System.Drawing.Point(25, 140)
-$pluggedNeverButton.Size = New-Object System.Drawing.Size(190, 40)
-$tabPerformance.Controls.Add($pluggedNeverButton)
+$pluggedNeverButton = New-ModernButton -Text 'Never (plugged in only)' -Width 210 -Height 34 -Variant 'Secondary'
+$pluggedNeverButton.Location = New-Object System.Drawing.Point(14, 144)
+$tweakPowerCard.Controls.Add($pluggedNeverButton)
 
 $pluggedNeverInfo = New-Object System.Windows.Forms.Label
 $pluggedNeverInfo.Text = 'La priza: ecranul, sleep-ul si hibernarea nu se activeaza automat. Pe baterie nu se schimba nimic.'
-$pluggedNeverInfo.Location = New-Object System.Drawing.Point(230, 145)
-$pluggedNeverInfo.Size = New-Object System.Drawing.Size(330, 40)
-$tabPerformance.Controls.Add($pluggedNeverInfo)
+$pluggedNeverInfo.Location = New-Object System.Drawing.Point(458, 144)
+$pluggedNeverInfo.Size = New-Object System.Drawing.Size(220, 42)
+$pluggedNeverInfo.Font = $script:FontSmall
+$pluggedNeverInfo.ForeColor = $script:Theme.TextMuted
+$tweakPowerCard.Controls.Add($pluggedNeverInfo)
 
 $pluggedNeverButton.Add_Click({
     try {
@@ -1961,11 +2463,9 @@ $pluggedNeverButton.Add_Click({
 # Restore Initial Settings
 # ==================================================
 
-$restorePowerButton = New-Object System.Windows.Forms.Button
-$restorePowerButton.Text = 'Restore Initial Settings'
-$restorePowerButton.Location = New-Object System.Drawing.Point(25, 195)
-$restorePowerButton.Size = New-Object System.Drawing.Size(190, 40)
-$tabPerformance.Controls.Add($restorePowerButton)
+$restorePowerButton = New-ModernButton -Text 'Restore Initial Settings' -Width 210 -Height 34 -Variant 'Secondary'
+$restorePowerButton.Location = New-Object System.Drawing.Point(236, 144)
+$tweakPowerCard.Controls.Add($restorePowerButton)
 
 $restorePowerButton.Add_Click({
     try {
@@ -1996,17 +2496,17 @@ Show-Status 'Nu exista setari salvate de restaurat.'
     }
 })
 
-$powerSaverButton = New-Object System.Windows.Forms.Button
-$powerSaverButton.Text = 'Power Saver'
-$powerSaverButton.Location = New-Object System.Drawing.Point(25, 250)
-$powerSaverButton.Size = New-Object System.Drawing.Size(190, 40)
-$tabPerformance.Controls.Add($powerSaverButton)
+$powerSaverButton = New-ModernButton -Text 'Power Saver' -Width 220 -Height 34 -Variant 'Secondary'
+$powerSaverButton.Location = New-Object System.Drawing.Point(458, 102)
+$tweakPowerCard.Controls.Add($powerSaverButton)
 
 $powerSaverInfo = New-Object System.Windows.Forms.Label
 $powerSaverInfo.Text = 'Foloseste Balanced si opriri mai rapide ale ecranului/sleep-ului; economiseste bateria.'
-$powerSaverInfo.Location = New-Object System.Drawing.Point(230, 250)
-$powerSaverInfo.Size = New-Object System.Drawing.Size(330, 48)
-$tabPerformance.Controls.Add($powerSaverInfo)
+$powerSaverInfo.Location = New-Object System.Drawing.Point(14, 190)
+$powerSaverInfo.Size = New-Object System.Drawing.Size(670, 34)
+$powerSaverInfo.Font = $script:FontSmall
+$powerSaverInfo.ForeColor = $script:Theme.TextMuted
+$tweakPowerCard.Controls.Add($powerSaverInfo)
 
 $powerSaverButton.Add_Click({
     try {
@@ -2049,19 +2549,24 @@ $powerSaverButton.Add_Click({
 })
 
 # ==================================================
-# 4. Windows / Office
+# 3. Service
 # ==================================================
 
-$tabService = New-Object System.Windows.Forms.TabPage
-$tabService.Text = 'Service'
-$tabService.AutoScroll = $true
-[void]$tabs.TabPages.Add($tabService)
+$tabService = New-ToolkitPage `
+    -PageKey 'Service' `
+    -Title 'Service' `
+    -Subtitle 'Diagnostic si mentenanta Windows.'
+
+$serviceDiagnosticCard = New-CardPanel -Title 'Verificari si reparare' -X 20 -Y 15 -Width 700 -Height 240
+$tabService.Controls.Add($serviceDiagnosticCard)
 
 $serviceInfoLabel = New-Object System.Windows.Forms.Label
-$serviceInfoLabel.Text = 'Verificare, reparare si mentenanta Windows. Deruleaza pentru actiunile suplimentare; comenzile se deschid intr-o fereastra separata.'
-$serviceInfoLabel.Location = New-Object System.Drawing.Point(20, 20)
-$serviceInfoLabel.Size = New-Object System.Drawing.Size(535, 38)
-$tabService.Controls.Add($serviceInfoLabel)
+$serviceInfoLabel.Text = 'Comenzile de scanare se deschid intr-o fereastra separata; procesele care modifica Windows cer confirmare si, unde este necesar, UAC.'
+$serviceInfoLabel.Location = New-Object System.Drawing.Point(14, 42)
+$serviceInfoLabel.Size = New-Object System.Drawing.Size(670, 34)
+$serviceInfoLabel.Font = $script:FontSmall
+$serviceInfoLabel.ForeColor = $script:Theme.TextMuted
+$serviceDiagnosticCard.Controls.Add($serviceInfoLabel)
 
 function Start-ServiceCheck {
     param(
@@ -2142,11 +2647,9 @@ Read-Host 'Gata'
     }
 }
 
-$dismButton = New-Object System.Windows.Forms.Button
-$dismButton.Text = 'Reparare Windows (DISM)'
-$dismButton.Location = New-Object System.Drawing.Point(20, 75)
-$dismButton.Size = New-Object System.Drawing.Size(245, 42)
-$tabService.Controls.Add($dismButton)
+$dismButton = New-ModernButton -Text '[Admin] Reparare Windows (DISM)' -Width 320 -Height 34 -Variant 'Secondary'
+$dismButton.Location = New-Object System.Drawing.Point(14, 82)
+$serviceDiagnosticCard.Controls.Add($dismButton)
 $dismButton.Add_Click({
     Start-ServiceCheck `
         -Title 'DISM RestoreHealth' `
@@ -2155,11 +2658,9 @@ $dismButton.Add_Click({
         -RequiresAdministrator $true
 })
 
-$sfcButton = New-Object System.Windows.Forms.Button
-$sfcButton.Text = 'Verificare fisiere (SFC)'
-$sfcButton.Location = New-Object System.Drawing.Point(290, 75)
-$sfcButton.Size = New-Object System.Drawing.Size(245, 42)
-$tabService.Controls.Add($sfcButton)
+$sfcButton = New-ModernButton -Text '[Admin] Verificare fisiere (SFC)' -Width 320 -Height 34 -Variant 'Secondary'
+$sfcButton.Location = New-Object System.Drawing.Point(360, 82)
+$serviceDiagnosticCard.Controls.Add($sfcButton)
 $sfcButton.Add_Click({
     Start-ServiceCheck `
         -Title 'SFC Scannow' `
@@ -2168,11 +2669,9 @@ $sfcButton.Add_Click({
         -RequiresAdministrator $true
 })
 
-$diskCheckButton = New-Object System.Windows.Forms.Button
-$diskCheckButton.Text = 'Verificare disc (CHKDSK)'
-$diskCheckButton.Location = New-Object System.Drawing.Point(20, 135)
-$diskCheckButton.Size = New-Object System.Drawing.Size(245, 42)
-$tabService.Controls.Add($diskCheckButton)
+$diskCheckButton = New-ModernButton -Text '[Admin] Verificare disc (CHKDSK)' -Width 320 -Height 34 -Variant 'Secondary'
+$diskCheckButton.Location = New-Object System.Drawing.Point(14, 124)
+$serviceDiagnosticCard.Controls.Add($diskCheckButton)
 $diskCheckButton.Add_Click({
     $systemDriveForCheck = $env:SystemDrive
     $diskCommand = '& chkdsk.exe "{0}" /scan; if ($LASTEXITCODE -ne 0) {{ throw "CHKDSK s-a incheiat cu codul $LASTEXITCODE." }}' -f $systemDriveForCheck
@@ -2183,11 +2682,9 @@ $diskCheckButton.Add_Click({
         -RequiresAdministrator $true
 })
 
-$windowsUpdateButton = New-Object System.Windows.Forms.Button
-$windowsUpdateButton.Text = 'Verificare Windows Update'
-$windowsUpdateButton.Location = New-Object System.Drawing.Point(290, 135)
-$windowsUpdateButton.Size = New-Object System.Drawing.Size(245, 42)
-$tabService.Controls.Add($windowsUpdateButton)
+$windowsUpdateButton = New-ModernButton -Text 'Verificare Windows Update' -Width 320 -Height 34 -Variant 'Secondary'
+$windowsUpdateButton.Location = New-Object System.Drawing.Point(360, 124)
+$serviceDiagnosticCard.Controls.Add($windowsUpdateButton)
 $windowsUpdateButton.Add_Click({
     $updateSearchScript = @'
 $session = New-Object -ComObject Microsoft.Update.Session
@@ -2206,11 +2703,9 @@ for ($index = 0; $index -lt $result.Updates.Count; $index++) {
         -RequiresAdministrator $false
 })
 
-$wingetListButton = New-Object System.Windows.Forms.Button
-$wingetListButton.Text = 'Aplicatii instalate (winget)'
-$wingetListButton.Location = New-Object System.Drawing.Point(20, 195)
-$wingetListButton.Size = New-Object System.Drawing.Size(245, 42)
-$tabService.Controls.Add($wingetListButton)
+$wingetListButton = New-ModernButton -Text 'Aplicatii instalate (winget)' -Width 320 -Height 34 -Variant 'Secondary'
+$wingetListButton.Location = New-Object System.Drawing.Point(14, 166)
+$serviceDiagnosticCard.Controls.Add($wingetListButton)
 $wingetListButton.Add_Click({
     $wingetCommand = Get-Command -Name 'winget.exe' -ErrorAction SilentlyContinue
     if ($null -eq $wingetCommand) {
@@ -2232,10 +2727,12 @@ $wingetListButton.Add_Click({
 })
 
 $serviceNoteLabel = New-Object System.Windows.Forms.Label
-$serviceNoteLabel.Text = 'Recomandare: ruleaza DISM inainte de SFC daca Windows are probleme. Unele comenzi cer confirmarea UAC.'
-$serviceNoteLabel.Location = New-Object System.Drawing.Point(20, 255)
-$serviceNoteLabel.Size = New-Object System.Drawing.Size(535, 42)
-$tabService.Controls.Add($serviceNoteLabel)
+$serviceNoteLabel.Text = 'Recomandare: ruleaza DISM inainte de SFC daca Windows are probleme.'
+$serviceNoteLabel.Location = New-Object System.Drawing.Point(360, 166)
+$serviceNoteLabel.Size = New-Object System.Drawing.Size(320, 38)
+$serviceNoteLabel.Font = $script:FontSmall
+$serviceNoteLabel.ForeColor = $script:Theme.TextMuted
+$serviceDiagnosticCard.Controls.Add($serviceNoteLabel)
 
 function Start-ServiceUtility {
     param(
@@ -2443,25 +2940,26 @@ $serviceActionGroups = @(
     }
 )
 
-$serviceGroupY = 305
+$serviceGroupColumnTops = @(270, 270)
+$serviceGroupIndex = 0
 foreach ($groupDefinition in $serviceActionGroups) {
-    $groupBox = New-Object System.Windows.Forms.GroupBox
-    $groupBox.Text = $groupDefinition.Title
-    $groupBox.Location = New-Object System.Drawing.Point(20, $serviceGroupY)
-    $groupHeight = 42 + ([int][Math]::Ceiling($groupDefinition.Actions.Count / 2) * 40)
-    $groupBox.Size = New-Object System.Drawing.Size(535, $groupHeight)
-    $tabService.Controls.Add($groupBox)
+    $column = $serviceGroupIndex % 2
+    $groupHeight = 50 + ($groupDefinition.Actions.Count * 38)
+    $card = New-CardPanel `
+        -Title $groupDefinition.Title `
+        -X (20 + ($column * 360)) `
+        -Y $serviceGroupColumnTops[$column] `
+        -Width 340 `
+        -Height $groupHeight
+    $tabService.Controls.Add($card)
 
     for ($actionIndex = 0; $actionIndex -lt $groupDefinition.Actions.Count; $actionIndex++) {
         $action = $groupDefinition.Actions[$actionIndex]
         $buttonAction = $action
-        $button = New-Object System.Windows.Forms.Button
-        $button.Text = $buttonAction.Name
-        $buttonX = 12 + (($actionIndex % 2) * 260)
-        $buttonY = 22 + ([int][Math]::Floor($actionIndex / 2) * 38)
-        $button.Location = New-Object System.Drawing.Point($buttonX, $buttonY)
-        $button.Size = New-Object System.Drawing.Size(250, 32)
-        $groupBox.Controls.Add($button)
+        $actionLabel = if ($buttonAction.RequiresAdministrator) { "[Admin] $($buttonAction.Name)" } else { $buttonAction.Name }
+        $button = New-ModernButton -Text $actionLabel -Width 312 -Height 32 -Variant 'Secondary'
+        $button.Location = New-Object System.Drawing.Point(14, (44 + ($actionIndex * 38)))
+        $card.Controls.Add($button)
         $appToolTip.SetToolTip($button, $buttonAction.Confirmation)
         $button.Add_Click({
             $selectedAction = $buttonAction
@@ -2485,23 +2983,30 @@ foreach ($groupDefinition in $serviceActionGroups) {
             }
         }.GetNewClosure())
     }
-    $serviceGroupY += $groupBox.Height + 8
+    $serviceGroupColumnTops[$column] += $groupHeight + 12
+    $serviceGroupIndex++
 }
 
-$tabAppService = New-Object System.Windows.Forms.TabPage
-$tabAppService.Text = 'App Service'
-[void]$tabs.TabPages.Add($tabAppService)
+$tabAppService = New-ToolkitPage `
+    -PageKey 'AppService' `
+    -Title 'App Service' `
+    -Subtitle 'Instaleaza, actualizeaza, repara sau elimina aplicatii.'
 
 $appServiceInfo = New-Object System.Windows.Forms.Label
-$appServiceInfo.Text = 'Unelte diagnostic si mentenanta PC. Toate actiunile vizeaza doar aplicatiile bifate; unele descarcari manuale necesita pasi manuali.'
-$appServiceInfo.Location = New-Object System.Drawing.Point(20, 18)
-$appServiceInfo.Size = New-Object System.Drawing.Size(535, 36)
+$appServiceInfo.Text = 'Selecteaza aplicatiile dorite; actiunile din bara de jos se aplica numai selectiei.'
+$appServiceInfo.Location = New-Object System.Drawing.Point(20, 14)
+$appServiceInfo.Size = New-Object System.Drawing.Size(480, 28)
+$appServiceInfo.Font = $script:FontSmall
+$appServiceInfo.ForeColor = $script:Theme.TextMuted
 $tabAppService.Controls.Add($appServiceInfo)
 
 $appServiceNote = New-Object System.Windows.Forms.Label
 $appServiceNote.Text = 'Treci cu mouse-ul peste o aplicatie pentru a vedea ce face.'
-$appServiceNote.Location = New-Object System.Drawing.Point(20, 350)
-$appServiceNote.Size = New-Object System.Drawing.Size(535, 45)
+$appServiceNote.Location = New-Object System.Drawing.Point(20, 45)
+$appServiceNote.Size = New-Object System.Drawing.Size(680, 38)
+$appServiceNote.Font = $script:FontSmall
+$appServiceNote.ForeColor = $script:Theme.TextPrimary
+$appServiceNote.BackColor = $script:Theme.BgCard
 $tabAppService.Controls.Add($appServiceNote)
 
 $serviceAppList = @(
@@ -2529,31 +3034,111 @@ $serviceAppList = @(
     [PSCustomObject]@{ Name = 'Clonezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Clonezilla'); Kind = 'DownloadPage'; Url = 'https://clonezilla.org/downloads.php'; Description = 'Clonare open-source pe parti utilizate sau sector cu sector, cu interfață text. Se ruleaza de pe USB/CD.' }
 )
 $serviceAppChecks = @()
-$serviceAppColumnCount = 3
-$serviceAppRowCount = [int][Math]::Ceiling($serviceAppList.Count / $serviceAppColumnCount)
-for ($i = 0; $i -lt $serviceAppList.Count; $i++) {
-    $column = [int][Math]::Floor($i / $serviceAppRowCount)
-    $row = $i % $serviceAppRowCount
-    $columnX = 20 + ($column * 190)
-
-    $check = New-Object System.Windows.Forms.CheckBox
-    $check.Text = $serviceAppList[$i].Name
-    $check.Tag = $serviceAppList[$i]
-    $check.Location = New-Object System.Drawing.Point($columnX, (55 + ($row * 30)))
-    $check.Size = New-Object System.Drawing.Size(185, 24)
-    $check.UseVisualStyleBackColor = $true
-    $tabAppService.Controls.Add($check)
-    $appToolTip.SetToolTip($check, $serviceAppList[$i].Description)
-    $descriptionLabel = $appServiceNote
-    $description = $serviceAppList[$i].Description
-    $check.Add_MouseEnter({
-        $descriptionLabel.Text = $description
-    }.GetNewClosure())
-    $check.Add_MouseLeave({
-        $descriptionLabel.Text = 'Treci cu mouse-ul peste o aplicatie pentru a vedea ce face.'
-    }.GetNewClosure())
-    $serviceAppChecks += $check
+$serviceCategoryMap = @{
+    'Monitorizare hardware' = @('Hard Disk Sentinel Standard', 'CrystalDiskInfo', 'HWiNFO', 'CPU-Z', 'GPU-Z', 'CrystalDiskMark')
+    'Diagnostic & recuperare' = @('Rufus', 'Revo Uninstaller', 'BlueScreenView', 'MemTest86+', 'Rescuezilla', 'Clonezilla')
+    'Benchmark & stres' = @('OCCT Personal Edition', 'FurMark 2', 'Cinebench R23')
+    'Utilitare de sistem' = @('Everything', 'TreeSize Free', 'Autoruns', 'Process Explorer', 'Malwarebytes AdwCleaner', 'Snappy Driver Installer', 'Ultimate Windows Tweaker')
 }
+foreach ($serviceCategory in $serviceCategoryMap.Keys) {
+    foreach ($serviceApp in $serviceAppList) {
+        if ($serviceCategoryMap[$serviceCategory] -contains $serviceApp.Name) {
+            $serviceApp | Add-Member -NotePropertyName Category -NotePropertyValue $serviceCategory
+        }
+    }
+}
+
+$serviceSelectAllButton = New-ModernButton -Text 'Select All' -Width 96 -Height 34 -Variant 'Secondary'
+$serviceSelectAllButton.Location = New-Object System.Drawing.Point(510, 10)
+$serviceSelectAllButton.Width = 90
+$tabAppService.Controls.Add($serviceSelectAllButton)
+$serviceSelectionCountLabel = New-Object System.Windows.Forms.Label
+$serviceSelectionCountLabel.Text = "0 / $($serviceAppList.Count) selectate"
+$serviceSelectionCountLabel.Font = $script:FontSmall
+$serviceSelectionCountLabel.ForeColor = $script:Theme.TextMuted
+$serviceSelectionCountLabel.Location = New-Object System.Drawing.Point(606, 17)
+$serviceSelectionCountLabel.Size = New-Object System.Drawing.Size(98, 22)
+$tabAppService.Controls.Add($serviceSelectionCountLabel)
+
+$script:serviceAppCategoryCards = @()
+$serviceCategoryLayout = @(
+    [PSCustomObject]@{ Name = 'Monitorizare hardware'; Column = 0 },
+    [PSCustomObject]@{ Name = 'Benchmark & stres'; Column = 0 },
+    [PSCustomObject]@{ Name = 'Diagnostic & recuperare'; Column = 1 },
+    [PSCustomObject]@{ Name = 'Utilitare de sistem'; Column = 1 }
+)
+$serviceCategoryTop = @(98, 98)
+foreach ($category in $serviceCategoryLayout) {
+    $categoryApps = @($serviceAppList | Where-Object { $_.Category -eq $category.Name })
+    $cardHeight = 50 + ($categoryApps.Count * 30)
+    $card = New-CardPanel -Title $category.Name -X 20 -Y $serviceCategoryTop[$category.Column] -Width 340 -Height $cardHeight
+    $tabAppService.Controls.Add($card)
+
+    $categoryChecks = @()
+    for ($appIndex = 0; $appIndex -lt $categoryApps.Count; $appIndex++) {
+        $app = $categoryApps[$appIndex]
+        $check = New-DarkCheckBox -Text $app.Name -X 14 -Y (44 + ($appIndex * 30)) -Width 312
+        $check.Tag = $app
+        $card.Controls.Add($check)
+        $appToolTip.SetToolTip($check, $app.Description)
+        $descriptionLabel = $appServiceNote
+        $description = $app.Description
+        $check.Add_MouseEnter({
+            $descriptionLabel.Text = $description
+        }.GetNewClosure())
+        $check.Add_MouseLeave({
+            $descriptionLabel.Text = 'Treci cu mouse-ul peste o aplicatie pentru a vedea ce face.'
+        }.GetNewClosure())
+        $serviceAppChecks += $check
+        $categoryChecks += $check
+    }
+
+    $script:serviceAppCategoryCards += [PSCustomObject]@{
+        Panel = $card
+        Column = $category.Column
+        Top = $serviceCategoryTop[$category.Column]
+        Checks = $categoryChecks
+    }
+    $serviceCategoryTop[$category.Column] += $cardHeight + 12
+}
+$script:serviceAppChecks = $serviceAppChecks
+
+function Update-ServiceAppSelectionFooter {
+    $selectedCount = @($script:serviceAppChecks | Where-Object { $_.Checked }).Count
+    $serviceSelectionCountLabel.Text = "$selectedCount / $($script:serviceAppChecks.Count) selectate"
+    $serviceSelectAllButton.Text = if ($selectedCount -eq $script:serviceAppChecks.Count) { 'Deselect All' } else { 'Select All' }
+}
+
+foreach ($checkBox in $serviceAppChecks) {
+    $checkBox.Add_CheckedChanged({ Update-ServiceAppSelectionFooter })
+}
+$serviceSelectAllButton.Add_Click({
+    $selectAll = @($script:serviceAppChecks | Where-Object { $_.Checked }).Count -lt $script:serviceAppChecks.Count
+    foreach ($checkBox in $script:serviceAppChecks) {
+        $checkBox.Checked = $selectAll
+    }
+    Update-ServiceAppSelectionFooter
+})
+
+function Set-ServiceAppCategoryCardLayout {
+    $pageWidth = $tabAppService.ClientSize.Width
+    if ($pageWidth -le 0) {
+        $pageWidth = $form.ClientSize.Width - $sidebarPanel.Width
+    }
+    $cardWidth = [Math]::Max(280, [int][Math]::Floor(($pageWidth - 60) / 2))
+    foreach ($cardInfo in $script:serviceAppCategoryCards) {
+        $cardInfo.Panel.Left = 20 + ($cardInfo.Column * ($cardWidth + 20))
+        $cardInfo.Panel.Width = $cardWidth
+        $cardInfo.Panel.Controls[0].Width = $cardWidth - 28
+        $cardInfo.Panel.Controls[1].Width = $cardWidth - 28
+        foreach ($checkBox in $cardInfo.Checks) {
+            $checkBox.Width = $cardWidth - 28
+        }
+    }
+}
+$tabAppService.Add_Resize({ Set-ServiceAppCategoryCardLayout })
+Set-ServiceAppCategoryCardLayout
+Update-ServiceAppSelectionFooter
 
 function Get-ServiceAppCleanupAliases {
     param(
@@ -2993,11 +3578,9 @@ function Get-SelectedServiceApps {
     )
 }
 
-$appServiceInstallButton = New-Object System.Windows.Forms.Button
-$appServiceInstallButton.Text = 'Install'
-$appServiceInstallButton.Location = New-Object System.Drawing.Point(20, 295)
-$appServiceInstallButton.Size = New-Object System.Drawing.Size(100, 38)
-$tabAppService.Controls.Add($appServiceInstallButton)
+$appServiceInstallButton = New-ModernButton -Text 'Install' -Width 90 -Height 38 -Variant 'Primary'
+$appServiceInstallButton.Location = New-Object System.Drawing.Point(0, 9)
+$script:footerAppServicePanel.Controls.Add($appServiceInstallButton)
 
 function Set-AppServiceActionsEnabled {
     param(
@@ -3109,11 +3692,9 @@ $appServiceInstallButton.Add_Click({
     }
 })
 
-$appServiceCheckUpdatesButton = New-Object System.Windows.Forms.Button
-$appServiceCheckUpdatesButton.Text = 'Check Updates'
-$appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(130, 295)
-$appServiceCheckUpdatesButton.Size = New-Object System.Drawing.Size(105, 38)
-$tabAppService.Controls.Add($appServiceCheckUpdatesButton)
+$appServiceCheckUpdatesButton = New-ModernButton -Text 'Check Updates' -Width 100 -Height 38 -Variant 'Secondary'
+$appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(95, 9)
+$script:footerAppServicePanel.Controls.Add($appServiceCheckUpdatesButton)
 $appServiceCheckUpdatesButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
@@ -3176,11 +3757,9 @@ $appServiceCheckUpdatesButton.Add_Click({
     }
 })
 
-$appServiceUpdateAllButton = New-Object System.Windows.Forms.Button
-$appServiceUpdateAllButton.Text = 'Update Selected'
-$appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(245, 295)
-$appServiceUpdateAllButton.Size = New-Object System.Drawing.Size(110, 38)
-$tabAppService.Controls.Add($appServiceUpdateAllButton)
+$appServiceUpdateAllButton = New-ModernButton -Text 'Update All' -Width 95 -Height 38 -Variant 'Secondary'
+$appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(200, 9)
+$script:footerAppServicePanel.Controls.Add($appServiceUpdateAllButton)
 $appServiceUpdateAllButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
@@ -3272,11 +3851,9 @@ $appServiceUpdateAllButton.Add_Click({
     }
 })
 
-$appServiceRepairButton = New-Object System.Windows.Forms.Button
-$appServiceRepairButton.Text = 'Repair'
-$appServiceRepairButton.Location = New-Object System.Drawing.Point(365, 295)
-$appServiceRepairButton.Size = New-Object System.Drawing.Size(90, 38)
-$tabAppService.Controls.Add($appServiceRepairButton)
+$appServiceRepairButton = New-ModernButton -Text 'Repair' -Width 80 -Height 38 -Variant 'Secondary'
+$appServiceRepairButton.Location = New-Object System.Drawing.Point(300, 9)
+$script:footerAppServicePanel.Controls.Add($appServiceRepairButton)
 $appServiceRepairButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
@@ -3348,11 +3925,9 @@ $appServiceRepairButton.Add_Click({
     }
 })
 
-$appServiceUninstallButton = New-Object System.Windows.Forms.Button
-$appServiceUninstallButton.Text = 'Uninstall'
-$appServiceUninstallButton.Location = New-Object System.Drawing.Point(465, 295)
-$appServiceUninstallButton.Size = New-Object System.Drawing.Size(100, 38)
-$tabAppService.Controls.Add($appServiceUninstallButton)
+$appServiceUninstallButton = New-ModernButton -Text 'Uninstall' -Width 95 -Height 38 -Variant 'Danger'
+$appServiceUninstallButton.Location = New-Object System.Drawing.Point(385, 9)
+$script:footerAppServicePanel.Controls.Add($appServiceUninstallButton)
 $appServiceUninstallButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
@@ -3480,75 +4055,47 @@ $appServiceUninstallButton.Add_Click({
     }
 })
 
-$tabActivation = New-Object System.Windows.Forms.TabPage
-$tabActivation.Text = 'Windows / Office'
-[void]$tabs.TabPages.Add($tabActivation)
+$tabActivation = New-ToolkitPage `
+    -PageKey 'WindowsOffice' `
+    -Title 'Windows / Office' `
+    -Subtitle 'Instalare Office si instrumente Windows.'
 
-$activationTitle = New-Object System.Windows.Forms.Label
-$activationTitle.Text = 'Windows & Office'
-$activationTitle.Location = New-Object System.Drawing.Point(20, 12)
-$activationTitle.Size = New-Object System.Drawing.Size(520, 26)
-$activationTitle.Font = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
-$tabActivation.Controls.Add($activationTitle)
-
-$activationInfo = New-Object System.Windows.Forms.Label
-$activationInfo.Text = 'Activare si instalare • necesare drepturi de Administrator'
-$activationInfo.Location = New-Object System.Drawing.Point(21, 38)
-$activationInfo.Size = New-Object System.Drawing.Size(520, 20)
-$activationInfo.ForeColor = [System.Drawing.Color]::DimGray
-$tabActivation.Controls.Add($activationInfo)
-
-$activationCard = New-Object System.Windows.Forms.GroupBox
-$activationCard.Text = 'Activare Windows / Office'
-$activationCard.Location = New-Object System.Drawing.Point(20, 62)
-$activationCard.Size = New-Object System.Drawing.Size(545, 128)
-$activationCard.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$activationCard = New-CardPanel -Title 'Windows / Office' -X 20 -Y 15 -Width 700 -Height 175
 $tabActivation.Controls.Add($activationCard)
 
-$hwidButton = New-Object System.Windows.Forms.Button
-$hwidButton.Text = 'Activeaza Windows'
-$hwidButton.Location = New-Object System.Drawing.Point(18, 28)
-$hwidButton.Size = New-Object System.Drawing.Size(245, 38)
-$hwidButton.FlatStyle = 'Flat'
-$hwidButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$activationInfo = New-Object System.Windows.Forms.Label
+$activationInfo.Text = 'Actiunile de activare necesita licenta valida si drepturi de Administrator.'
+$activationInfo.Location = New-Object System.Drawing.Point(14, 42)
+$activationInfo.Size = New-Object System.Drawing.Size(670, 20)
+$activationInfo.Font = $script:FontSmall
+$activationInfo.ForeColor = $script:Theme.TextMuted
+$activationCard.Controls.Add($activationInfo)
+
+$hwidButton = New-ModernButton -Text 'Activeaza Windows' -Width 320 -Height 34 -Variant 'Secondary'
+$hwidButton.Location = New-Object System.Drawing.Point(14, 67)
 $activationCard.Controls.Add($hwidButton)
 
-$ohookButton = New-Object System.Windows.Forms.Button
-$ohookButton.Text = 'Activeaza Office'
-$ohookButton.Location = New-Object System.Drawing.Point(282, 28)
-$ohookButton.Size = New-Object System.Drawing.Size(245, 38)
-$ohookButton.FlatStyle = 'Flat'
-$ohookButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$ohookButton = New-ModernButton -Text 'Activeaza Office' -Width 320 -Height 34 -Variant 'Secondary'
+$ohookButton.Location = New-Object System.Drawing.Point(360, 67)
 $activationCard.Controls.Add($ohookButton)
 
-$tsforgeButton = New-Object System.Windows.Forms.Button
-$tsforgeButton.Text = 'Windows + Office'
-$tsforgeButton.Location = New-Object System.Drawing.Point(18, 78)
-$tsforgeButton.Size = New-Object System.Drawing.Size(245, 38)
-$tsforgeButton.FlatStyle = 'Flat'
-$tsforgeButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$tsforgeButton = New-ModernButton -Text 'Windows + Office' -Width 320 -Height 34 -Variant 'Secondary'
+$tsforgeButton.Location = New-Object System.Drawing.Point(14, 109)
 $activationCard.Controls.Add($tsforgeButton)
 
-$kmsButton = New-Object System.Windows.Forms.Button
-$kmsButton.Text = 'Activare KMS'
-$kmsButton.Location = New-Object System.Drawing.Point(282, 78)
-$kmsButton.Size = New-Object System.Drawing.Size(245, 38)
-$kmsButton.FlatStyle = 'Flat'
-$kmsButton.BackColor = [System.Drawing.Color]::WhiteSmoke
+$kmsButton = New-ModernButton -Text 'Activare KMS' -Width 320 -Height 34 -Variant 'Secondary'
+$kmsButton.Location = New-Object System.Drawing.Point(360, 109)
 $activationCard.Controls.Add($kmsButton)
 
-$officeDownloadCard = New-Object System.Windows.Forms.GroupBox
-$officeDownloadCard.Text = 'Instalare Microsoft Office'
-$officeDownloadCard.Location = New-Object System.Drawing.Point(20, 202)
-$officeDownloadCard.Size = New-Object System.Drawing.Size(545, 126)
-$officeDownloadCard.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$officeDownloadCard = New-CardPanel -Title 'Instalare Microsoft Office' -X 20 -Y 205 -Width 700 -Height 145
 $tabActivation.Controls.Add($officeDownloadCard)
 
 $officeDownloadLabel = New-Object System.Windows.Forms.Label
 $officeDownloadLabel.Text = 'Alege varianta Office dorita'
-$officeDownloadLabel.Location = New-Object System.Drawing.Point(18, 24)
-$officeDownloadLabel.Size = New-Object System.Drawing.Size(500, 18)
-$officeDownloadLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$officeDownloadLabel.Location = New-Object System.Drawing.Point(14, 42)
+$officeDownloadLabel.Size = New-Object System.Drawing.Size(650, 18)
+$officeDownloadLabel.Font = $script:FontSmall
+$officeDownloadLabel.ForeColor = $script:Theme.TextMuted
 $officeDownloadCard.Controls.Add($officeDownloadLabel)
 
 $officeDownloadList = @(
@@ -3749,10 +4296,10 @@ function Install-OfficeEdition {
 }
 
 $officeEditionCombo = New-Object System.Windows.Forms.ComboBox
-$officeEditionCombo.Location = New-Object System.Drawing.Point(18, 48)
-$officeEditionCombo.Size = New-Object System.Drawing.Size(365, 24)
+$officeEditionCombo.Location = New-Object System.Drawing.Point(14, 65)
+$officeEditionCombo.Size = New-Object System.Drawing.Size(470, 32)
 $officeEditionCombo.DropDownStyle = 'DropDownList'
-$officeEditionCombo.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$officeEditionCombo.Font = $script:FontBody
 foreach ($officeEdition in $officeDownloadList) {
     [void]$officeEditionCombo.Items.Add($officeEdition)
 }
@@ -3764,22 +4311,19 @@ if ($null -eq $defaultOfficeEdition) {
     throw 'Editia implicita Office LTSC 2024 Professional Plus Volume nu este disponibila in lista.'
 }
 $officeEditionCombo.SelectedItem = $defaultOfficeEdition
+Enable-DarkComboBox -Combo $officeEditionCombo
 $officeDownloadCard.Controls.Add($officeEditionCombo)
 
-$officeDownloadButton = New-Object System.Windows.Forms.Button
-$officeDownloadButton.Text = 'Instaleaza'
-$officeDownloadButton.Location = New-Object System.Drawing.Point(395, 46)
-$officeDownloadButton.Size = New-Object System.Drawing.Size(132, 30)
-$officeDownloadButton.FlatStyle = 'Flat'
-$officeDownloadButton.BackColor = [System.Drawing.Color]::FromArgb(255, 255, 255)
+$officeDownloadButton = New-ModernButton -Text 'Instaleaza' -Width 170 -Height 36 -Variant 'Primary'
+$officeDownloadButton.Location = New-Object System.Drawing.Point(510, 64)
 $officeDownloadCard.Controls.Add($officeDownloadButton)
 
 $officeDownloadInfo = New-Object System.Windows.Forms.Label
 $officeDownloadInfo.Text = 'LTSC: Volume • Home & Business: Retail • Microsoft 365: abonament • suport Office 2021 incheiat 14.10.2026'
-$officeDownloadInfo.Location = New-Object System.Drawing.Point(18, 82)
-$officeDownloadInfo.Size = New-Object System.Drawing.Size(510, 24)
-$officeDownloadInfo.Font = New-Object System.Drawing.Font('Segoe UI', 8)
-$officeDownloadInfo.ForeColor = [System.Drawing.Color]::DimGray
+$officeDownloadInfo.Location = New-Object System.Drawing.Point(14, 105)
+$officeDownloadInfo.Size = New-Object System.Drawing.Size(670, 30)
+$officeDownloadInfo.Font = $script:FontSmall
+$officeDownloadInfo.ForeColor = $script:Theme.TextMuted
 $officeDownloadCard.Controls.Add($officeDownloadInfo)
 
 $officeDownloadButton.Add_Click({
@@ -3837,12 +4381,6 @@ $officeDownloadButton.Add_Click({
         $officeDownloadButton.Enabled = $true
     }
 })
-
-$script:statusLabel = New-Object System.Windows.Forms.Label
-$script:statusLabel.Text = 'Ready'
-$script:statusLabel.Location = New-Object System.Drawing.Point(15, 560)
-$script:statusLabel.Size = New-Object System.Drawing.Size(570, 25)
-$form.Controls.Add($script:statusLabel)
 
 function Invoke-MasActivation {
     param(
@@ -3990,5 +4528,13 @@ $hwidButton.Add_Click({ Invoke-MasActivation -Method 'HWID' })
 $ohookButton.Add_Click({ Invoke-MasActivation -Method 'Ohook' })
 $tsforgeButton.Add_Click({ Invoke-MasActivation -Method 'TSforge' })
 $kmsButton.Add_Click({ Invoke-MasActivation -Method 'OnlineKMS' })
+
+$form.PerformLayout()
+$footerActionHost.Width = [Math]::Max(500, ($footerPanel.ClientSize.Width - 390))
+$footerActionHost.Left = $footerPanel.ClientSize.Width - $footerActionHost.Width
+$installButton.Left = $footerInstallPanel.ClientSize.Width - $installButton.Width - 8
+Set-AppCategoryCardLayout
+Set-ServiceAppCategoryCardLayout
+Select-ToolkitPage -PageKey 'InstallApps'
 
 $form.ShowDialog() | Out-Null
