@@ -947,14 +947,14 @@ function Download-JarFix {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Windows Toolkit'
-$form.Size = New-Object System.Drawing.Size(620, 545)
+$form.Size = New-Object System.Drawing.Size(620, 585)
 $form.StartPosition = 'CenterScreen'
 $form.MaximizeBox = $false
 $form.FormBorderStyle = 'FixedSingle'
 
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Location = New-Object System.Drawing.Point(10, 10)
-$tabs.Size = New-Object System.Drawing.Size(585, 450)
+$tabs.Size = New-Object System.Drawing.Size(585, 490)
 $form.Controls.Add($tabs)
 
 # 1. Install Apps
@@ -1117,10 +1117,11 @@ try {
     }
 })
 
-# 2. System
-$tabSystem = New-Object System.Windows.Forms.TabPage
-$tabSystem.Text = 'System'
-[void]$tabs.TabPages.Add($tabSystem)
+# 2. Tweaks
+$tabPerformance = New-Object System.Windows.Forms.TabPage
+$tabPerformance.Text = 'Tweaks'
+$tabPerformance.AutoScroll = $true
+[void]$tabs.TabPages.Add($tabPerformance)
 
 # ==================================================
 # Tema Windows
@@ -1128,9 +1129,9 @@ $tabSystem.Text = 'System'
 
 $themeLabel = New-Object System.Windows.Forms.Label
 $themeLabel.Text = 'Alege tema pentru Windows si aplicatii:'
-$themeLabel.Location = New-Object System.Drawing.Point(25, 25)
+$themeLabel.Location = New-Object System.Drawing.Point(25, 305)
 $themeLabel.AutoSize = $true
-$tabSystem.Controls.Add($themeLabel)
+$tabPerformance.Controls.Add($themeLabel)
 
 $themeModes = @(
     [PSCustomObject]@{ Name = 'Dark (Windows + aplicatii)'; AppsUseLightTheme = 0; SystemUsesLightTheme = 0 },
@@ -1140,7 +1141,7 @@ $themeModes = @(
 )
 
 $themeModeCombo = New-Object System.Windows.Forms.ComboBox
-$themeModeCombo.Location = New-Object System.Drawing.Point(25, 50)
+$themeModeCombo.Location = New-Object System.Drawing.Point(25, 330)
 $themeModeCombo.Size = New-Object System.Drawing.Size(310, 28)
 $themeModeCombo.DropDownStyle = 'DropDownList'
 foreach ($themeMode in $themeModes) {
@@ -1148,13 +1149,13 @@ foreach ($themeMode in $themeModes) {
 }
 $themeModeCombo.DisplayMember = 'Name'
 $themeModeCombo.SelectedIndex = -1
-$tabSystem.Controls.Add($themeModeCombo)
+$tabPerformance.Controls.Add($themeModeCombo)
 
 $darkButton = New-Object System.Windows.Forms.Button
 $darkButton.Text = 'Aplica tema'
-$darkButton.Location = New-Object System.Drawing.Point(350, 48)
+$darkButton.Location = New-Object System.Drawing.Point(350, 328)
 $darkButton.Size = New-Object System.Drawing.Size(140, 35)
-$tabSystem.Controls.Add($darkButton)
+$tabPerformance.Controls.Add($darkButton)
 
 $darkButton.Add_Click({
     $selectedTheme = $themeModeCombo.SelectedItem
@@ -1221,9 +1222,9 @@ $windowsBuild = 0
 
 $oldMenuLabel = New-Object System.Windows.Forms.Label
 $oldMenuLabel.Text = 'Windows 11 context menu:'
-$oldMenuLabel.Location = New-Object System.Drawing.Point(25, 215)
+$oldMenuLabel.Location = New-Object System.Drawing.Point(25, 370)
 $oldMenuLabel.AutoSize = $true
-$tabSystem.Controls.Add($oldMenuLabel)
+$tabPerformance.Controls.Add($oldMenuLabel)
 
 $oldMenuInfoLabel = New-Object System.Windows.Forms.Label
 $oldMenuInfoLabel.Text = if ($windowsBuild -ge 22000) {
@@ -1232,9 +1233,9 @@ $oldMenuInfoLabel.Text = if ($windowsBuild -ge 22000) {
 else {
     'Optiunile sunt doar pentru Windows 11; Windows 10 foloseste deja meniul clasic.'
 }
-$oldMenuInfoLabel.Location = New-Object System.Drawing.Point(25, 235)
+$oldMenuInfoLabel.Location = New-Object System.Drawing.Point(25, 390)
 $oldMenuInfoLabel.AutoSize = $true
-$tabSystem.Controls.Add($oldMenuInfoLabel)
+$tabPerformance.Controls.Add($oldMenuInfoLabel)
 
 function Restart-ExplorerForMenuChange {
     $currentSessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
@@ -1379,10 +1380,10 @@ function Set-Windows11ContextMenu {
 
 $oldMenuButton = New-Object System.Windows.Forms.Button
 $oldMenuButton.Text = 'Activeaza meniul clasic'
-$oldMenuButton.Location = New-Object System.Drawing.Point(25, 265)
+$oldMenuButton.Location = New-Object System.Drawing.Point(25, 415)
 $oldMenuButton.Size = New-Object System.Drawing.Size(165, 38)
 $oldMenuButton.Enabled = $windowsBuild -ge 22000
-$tabSystem.Controls.Add($oldMenuButton)
+$tabPerformance.Controls.Add($oldMenuButton)
 
 $oldMenuButton.Add_Click({
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
@@ -1426,10 +1427,10 @@ $oldMenuButton.Add_Click({
 
 $restoreMenuButton = New-Object System.Windows.Forms.Button
 $restoreMenuButton.Text = 'Meniu nou Windows 11'
-$restoreMenuButton.Location = New-Object System.Drawing.Point(190, 265)
+$restoreMenuButton.Location = New-Object System.Drawing.Point(190, 415)
 $restoreMenuButton.Size = New-Object System.Drawing.Size(175, 38)
 $restoreMenuButton.Enabled = $windowsBuild -ge 22000
-$tabSystem.Controls.Add($restoreMenuButton)
+$tabPerformance.Controls.Add($restoreMenuButton)
 
 $restoreMenuButton.Add_Click({
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
@@ -1474,10 +1475,7 @@ $restoreMenuButton.Add_Click({
 
 
 
-# 3. Tweaks
-$tabPerformance = New-Object System.Windows.Forms.TabPage
-$tabPerformance.Text = 'Tweaks'
-[void]$tabs.TabPages.Add($tabPerformance)
+# Performance and system controls share the Tweaks tab.
 
 $performanceLabel = New-Object System.Windows.Forms.Label
 $performanceLabel.Text = 'Tweaks pentru performanta, alimentare si baterie:'
@@ -3791,7 +3789,7 @@ $officeDownloadButton.Add_Click({
 
 $script:statusLabel = New-Object System.Windows.Forms.Label
 $script:statusLabel.Text = 'Ready'
-$script:statusLabel.Location = New-Object System.Drawing.Point(15, 470)
+$script:statusLabel.Location = New-Object System.Drawing.Point(15, 510)
 $script:statusLabel.Size = New-Object System.Drawing.Size(570, 25)
 $form.Controls.Add($script:statusLabel)
 
