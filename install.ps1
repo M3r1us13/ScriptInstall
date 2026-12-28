@@ -329,14 +329,6 @@ Show-Status -Message 'Descarcarea s-a terminat.'
 }
 
 # ==============================
-# Creare shortcut pe Desktop
-# ==============================
-
-# ==============================
-# Creare shortcut pe Desktop (fara dubluri + fallback pe .exe)
-# ==============================
-
-# ==============================
 # Creare shortcut pe Desktop (fara dubluri + fallback pe .exe)
 # ==============================
 
@@ -746,10 +738,10 @@ function Install-WingetPackage {
 
         Start-Sleep -Seconds 3
 
-        $shortcutCreated = $false
+        $shortcutResult = 'NotFound'
         $shortcutCreationFailed = $false
         try {
-            $shortcutCreated = New-DesktopShortcutFromStartMenu `
+            $shortcutResult = New-DesktopShortcutFromStartMenu `
                 -AppName $Name
         }
         catch {
@@ -763,13 +755,24 @@ function Install-WingetPackage {
             ) | Out-Null
         }
 
-        if ($shortcutCreated) {
+        if ($shortcutResult -eq 'Created') {
             Show-Status `
                 -Message "$Name a fost instalat si shortcut-ul a fost creat pe Desktop."
         }
-        elseif (-not $shortcutCreationFailed) {
+        elseif ($shortcutResult -eq 'AlreadyExists') {
+            Show-Status `
+                -Message "$Name a fost instalat; shortcut-ul exista deja."
+        }
+        elseif ($shortcutResult -eq 'Skipped') {
+            Show-Status `
+                -Message "$Name a fost instalat; crearea shortcut-ului nu este necesara."
+        }
+        elseif (-not $shortcutCreationFailed -and $shortcutResult -eq 'NotFound') {
             Show-Status `
                 -Message "$Name a fost instalat, dar shortcut-ul nu a fost gasit."
+        }
+        elseif (-not $shortcutCreationFailed) {
+            throw "Rezultat neasteptat la crearea shortcut-ului pentru $Name : $shortcutResult"
         }
 
         return $true
@@ -2451,7 +2454,7 @@ foreach ($groupDefinition in $serviceActionGroups) {
             $selectedAction = $buttonAction
             if ($selectedAction.CommandScript) {
                 Start-ServiceCheck `
-                    -Title $selectedAction.Title `  
+                    -Title $selectedAction.Title `
                     -CommandScript $selectedAction.CommandScript `
                     -Confirmation $selectedAction.Confirmation `
                     -RequiresAdministrator $selectedAction.RequiresAdministrator
@@ -3542,34 +3545,30 @@ $officeDownloadList = @(
     [PSCustomObject]@{ Name = 'Microsoft 365 Personal - x64'; Product = 'O365PersonalRetail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Microsoft 365 Family - x64'; Product = 'O365HomePremRetail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Microsoft 365 Small Business Premium - x64'; Product = 'O365SmallBusPremRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office LTSC / 2024 Professional Plus - x64'; Product = 'ProPlus2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2024 Professional Plus - x64 (Retail)'; Product = 'ProPlus2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Professional - x64'; Product = 'Professional2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Home & Business - x64'; Product = 'HomeBusiness2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Home & Student - x64'; Product = 'HomeStudent2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2024 Standard - x64'; Product = 'Standard2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2024 Professional - x64'; Product = 'ProjectPro2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2024 Standard - x64'; Product = 'ProjectStd2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Visio 2024 Professional - x64'; Product = 'VisioPro2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Visio 2024 Standard - x64'; Product = 'VisioStd2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2021 Professional Plus - x64'; Product = 'Professional2021Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2021 Professional Plus - x64'; Product = 'ProPlus2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2021 Professional - x64'; Product = 'Professional2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2021 Home & Business - x64'; Product = 'HomeBusiness2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2021 Home & Student - x64'; Product = 'HomeStudent2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2021 Standard - x64'; Product = 'Standard2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2021 Professional - x64'; Product = 'ProjectPro2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2021 Standard - x64'; Product = 'ProjectStd2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Visio 2021 Professional - x64'; Product = 'VisioPro2021Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Visio 2021 Standard - x64'; Product = 'VisioStd2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2019 Professional Plus - x64'; Product = 'Professional2019Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2019 Professional Plus - x64'; Product = 'ProPlus2019Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2019 Professional - x64'; Product = 'Professional2019Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2019 Home & Business - x64'; Product = 'HomeBusiness2019Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2019 Home & Student - x64'; Product = 'HomeStudent2019Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2019 Standard - x64'; Product = 'Standard2019Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Professional Plus - x64'; Product = 'Professional2016Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Professional - x64'; Product = 'Professional2016Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Home & Business - x64'; Product = 'HomeBusiness2016Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Home & Student - x64'; Product = 'HomeStudent2016Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Standard - x64'; Product = 'Standard2016Retail'; Platform = 'x64' }
+    [PSCustomObject]@{ Name = 'Office 2016 Professional Plus - x64'; Product = 'ProPlusRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Professional - x64'; Product = 'ProfessionalRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Home & Business - x64'; Product = 'HomeBusinessRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office 2016 Home & Student - x64'; Product = 'HomeStudentRetail'; Platform = 'x64' }
 )
 
 $officeEditionCombo = New-Object System.Windows.Forms.ComboBox
