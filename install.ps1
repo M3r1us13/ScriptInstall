@@ -3539,37 +3539,192 @@ $officeDownloadLabel.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $officeDownloadCard.Controls.Add($officeDownloadLabel)
 
 $officeDownloadList = @(
-    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise - x64'; Product = 'O365ProPlusRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise - x86'; Product = 'O365ProPlusRetail'; Platform = 'x86' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Business - x64'; Product = 'O365BusinessRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Personal - x64'; Product = 'O365PersonalRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Family - x64'; Product = 'O365HomePremRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Microsoft 365 Small Business Premium - x64'; Product = 'O365SmallBusPremRetail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Professional Plus - x64 (Retail)'; Product = 'ProPlus2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Office 2024 Professional - x64'; Product = 'Professional2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2024 Home & Business - x64'; Product = 'HomeBusiness2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2024 Home & Student - x64'; Product = 'HomeStudent2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office Home & Business 2024 - x64'; Product = 'HomeBusiness2024Retail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Office Home 2024 - x64'; Product = 'Home2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2024 Professional - x64'; Product = 'ProjectPro2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Project 2024 Standard - x64'; Product = 'ProjectStd2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Visio 2024 Professional - x64'; Product = 'VisioPro2024Retail'; Platform = 'x64' },
     [PSCustomObject]@{ Name = 'Visio 2024 Standard - x64'; Product = 'VisioStd2024Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2021 Professional Plus - x64'; Product = 'ProPlus2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2021 Professional - x64'; Product = 'Professional2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2021 Home & Business - x64'; Product = 'HomeBusiness2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2021 Home & Student - x64'; Product = 'HomeStudent2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Project 2021 Professional - x64'; Product = 'ProjectPro2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Project 2021 Standard - x64'; Product = 'ProjectStd2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Visio 2021 Professional - x64'; Product = 'VisioPro2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Visio 2021 Standard - x64'; Product = 'VisioStd2021Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2019 Professional Plus - x64'; Product = 'ProPlus2019Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2019 Professional - x64'; Product = 'Professional2019Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2019 Home & Business - x64'; Product = 'HomeBusiness2019Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2019 Home & Student - x64'; Product = 'HomeStudent2019Retail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Professional Plus - x64'; Product = 'ProPlusRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Professional - x64'; Product = 'ProfessionalRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Home & Business - x64'; Product = 'HomeBusinessRetail'; Platform = 'x64' },
-    [PSCustomObject]@{ Name = 'Office 2016 Home & Student - x64'; Product = 'HomeStudentRetail'; Platform = 'x64' }
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise (fara Teams) - x64'; Product = 'O365ProPlusEEANoTeamsRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Apps for Enterprise (fara Teams) - x86'; Product = 'O365ProPlusEEANoTeamsRetail'; Platform = 'x86' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Business Standard - x64'; Product = 'O365BusinessRetail'; Platform = 'x64' },
+    [PSCustomObject]@{ Name = 'Microsoft 365 Family - x64'; Product = 'O365HomePremRetail'; Platform = 'x64' }
 )
+
+function New-OfficeInstallConfiguration {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$Edition
+    )
+
+    $matchingEditions = @(
+        $officeDownloadList |
+            Where-Object {
+                $_.Product -eq $Edition.Product -and
+                $_.Platform -eq $Edition.Platform
+            }
+    )
+    if ($matchingEditions.Count -ne 1) {
+        throw "Editia Office selectata nu este in lista verificarilor permise: $($Edition.Name)."
+    }
+
+    $officeClientEdition = switch ($Edition.Platform) {
+        'x64' { '64' }
+        'x86' { '32' }
+        default { throw "Arhitectura Office nu este acceptata: $($Edition.Platform)." }
+    }
+
+    if ($Edition.Product -notmatch '^[A-Za-z0-9]+$') {
+        throw 'ID-ul produsului Office contine caractere neasteptate.'
+    }
+
+    [xml]$configuration = @"
+<Configuration>
+  <Add OfficeClientEdition="$officeClientEdition">
+    <Product ID="$($Edition.Product)">
+      <Language ID="MatchOS" />
+    </Product>
+  </Add>
+  <Display Level="Full" AcceptEULA="TRUE" />
+</Configuration>
+"@
+
+    return $configuration
+}
+
+function Install-OfficeEdition {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$Edition
+    )
+
+    $workDirectory = Join-Path `
+        -Path ([System.IO.Path]::GetTempPath()) `
+        -ChildPath ('WindowsToolkit-Office-{0}' -f [Guid]::NewGuid().ToString('N'))
+    $extractDirectory = Join-Path -Path $workDirectory -ChildPath 'ODT'
+    $bootstrapperPath = Join-Path -Path $workDirectory -ChildPath 'OfficeDeploymentTool.exe'
+    $configurationPath = Join-Path -Path $workDirectory -ChildPath 'OfficeConfiguration.xml'
+    $odtUrl = 'https://download.microsoft.com/download/6c1eeb25-cf8b-41d9-8d0d-cc1dbc032140/officedeploymenttool_20527-20150.exe'
+
+    try {
+        $configuration = New-OfficeInstallConfiguration -Edition $Edition
+        New-Item -Path $workDirectory -ItemType Directory -ErrorAction Stop | Out-Null
+        New-Item -Path $extractDirectory -ItemType Directory -ErrorAction Stop | Out-Null
+        $configuration.Save($configurationPath)
+
+        Show-Status 'Se descarca Office Deployment Tool de la Microsoft...'
+        Invoke-RemoteFileDownload `
+            -Url $odtUrl `
+            -Destination $bootstrapperPath | Out-Null
+
+        $bootstrapperSignature = Get-AuthenticodeSignature `
+            -FilePath $bootstrapperPath `
+            -ErrorAction Stop
+        if ($bootstrapperSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
+            $bootstrapperSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw 'Semnatura Office Deployment Tool nu este valida sau nu apartine Microsoft. Fisierul nu va fi rulat.'
+        }
+
+        Show-Status 'Se pregateste installerul Office...'
+        $extractArguments = '/quiet /extract:"{0}"' -f $extractDirectory
+        $extractProcess = Start-Process `
+            -FilePath $bootstrapperPath `
+            -ArgumentList $extractArguments `
+            -Wait `
+            -PassThru `
+            -WindowStyle Hidden `
+            -ErrorAction Stop
+        if ($extractProcess.ExitCode -ne 0) {
+            throw "Extragerea Office Deployment Tool a esuat (cod $($extractProcess.ExitCode))."
+        }
+
+        $setupPath = Join-Path -Path $extractDirectory -ChildPath 'setup.exe'
+        if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
+            throw 'Office Deployment Tool nu a extras setup.exe.'
+        }
+
+        $setupSignature = Get-AuthenticodeSignature `
+            -FilePath $setupPath `
+            -ErrorAction Stop
+        if ($setupSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
+            $setupSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw 'Semnatura setup.exe Office nu este valida sau nu apartine Microsoft. Fisierul nu va fi rulat.'
+        }
+
+        Show-Status "Se instaleaza $($Edition.Name). Nu inchide aplicatia pana la finalizare..."
+        $configurationArguments = '/configure "{0}"' -f $configurationPath
+        $installProcess = Start-Process `
+            -FilePath $setupPath `
+            -ArgumentList $configurationArguments `
+            -Verb RunAs `
+            -Wait `
+            -PassThru `
+            -ErrorAction Stop
+        if ($installProcess.ExitCode -ne 0 -and $installProcess.ExitCode -ne 3010) {
+            throw "Instalarea Office a esuat (cod ODT $($installProcess.ExitCode)). Verifica jurnalele Office din folderul TEMP."
+        }
+
+        $registryPaths = @(
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Office\ClickToRun\Configuration'
+        )
+        $productRegistered = $false
+        for ($attempt = 0; $attempt -lt 10 -and -not $productRegistered; $attempt++) {
+            foreach ($registryPath in $registryPaths) {
+                if (-not (Test-Path -LiteralPath $registryPath)) {
+                    continue
+                }
+
+                $officeConfiguration = Get-ItemProperty `
+                    -LiteralPath $registryPath `
+                    -ErrorAction Stop
+                $installedProducts = @(
+                    ([string]$officeConfiguration.ProductReleaseIds -split '[,;]') |
+                        ForEach-Object { $_.Trim() }
+                )
+                if ($installedProducts -contains $Edition.Product) {
+                    $productRegistered = $true
+                    break
+                }
+            }
+
+            if (-not $productRegistered) {
+                Start-Sleep -Seconds 1
+            }
+        }
+
+        if (-not $productRegistered) {
+            throw "Office Deployment Tool s-a terminat, dar ID-ul $($Edition.Product) nu apare in configuratia Click-to-Run. Verifica jurnalele din folderul TEMP inainte sa incerci din nou."
+        }
+
+        return $installProcess.ExitCode
+    }
+    finally {
+        if (Test-Path -LiteralPath $workDirectory -PathType Container) {
+            try {
+                $workItem = Get-Item -LiteralPath $workDirectory -Force -ErrorAction Stop
+                if (($workItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw 'Folderul temporar Office a devenit un link; curatarea automata a fost oprita.'
+                }
+                Remove-Item `
+                    -LiteralPath $workDirectory `
+                    -Recurse `
+                    -Force `
+                    -ErrorAction Stop
+            }
+            catch {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "Nu s-a putut curata folderul temporar Office $workDirectory :`r`n$($_.Exception.Message)",
+                    'Office - Curatare temporara',
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                ) | Out-Null
+            }
+        }
+    }
+}
 
 $officeEditionCombo = New-Object System.Windows.Forms.ComboBox
 $officeEditionCombo.Location = New-Object System.Drawing.Point(18, 48)
@@ -3580,11 +3735,17 @@ foreach ($officeEdition in $officeDownloadList) {
     [void]$officeEditionCombo.Items.Add($officeEdition)
 }
 $officeEditionCombo.DisplayMember = 'Name'
-$officeEditionCombo.SelectedIndex = 0
+$defaultOfficeEdition = $officeDownloadList |
+    Where-Object { $_.Product -eq 'ProPlus2024Retail' -and $_.Platform -eq 'x64' } |
+    Select-Object -First 1
+if ($null -eq $defaultOfficeEdition) {
+    throw 'Editia implicita Office 2024 Professional Plus nu este disponibila in lista.'
+}
+$officeEditionCombo.SelectedItem = $defaultOfficeEdition
 $officeDownloadCard.Controls.Add($officeEditionCombo)
 
 $officeDownloadButton = New-Object System.Windows.Forms.Button
-$officeDownloadButton.Text = 'Descarca'
+$officeDownloadButton.Text = 'Instaleaza'
 $officeDownloadButton.Location = New-Object System.Drawing.Point(395, 46)
 $officeDownloadButton.Size = New-Object System.Drawing.Size(132, 30)
 $officeDownloadButton.FlatStyle = 'Flat'
@@ -3592,7 +3753,7 @@ $officeDownloadButton.BackColor = [System.Drawing.Color]::FromArgb(255, 255, 255
 $officeDownloadCard.Controls.Add($officeDownloadButton)
 
 $officeDownloadInfo = New-Object System.Windows.Forms.Label
-$officeDownloadInfo.Text = 'Installer oficial • descarcare in Downloads • activarea necesita licenta valida'
+$officeDownloadInfo.Text = 'Instalare oficiala prin ODT • Office 2024 Professional Plus implicit • necesita licenta valida'
 $officeDownloadInfo.Location = New-Object System.Drawing.Point(18, 82)
 $officeDownloadInfo.Size = New-Object System.Drawing.Size(510, 24)
 $officeDownloadInfo.Font = New-Object System.Drawing.Font('Segoe UI', 8)
@@ -3600,65 +3761,43 @@ $officeDownloadInfo.ForeColor = [System.Drawing.Color]::DimGray
 $officeDownloadCard.Controls.Add($officeDownloadInfo)
 
 $officeDownloadButton.Add_Click({
+    $selectedOffice = $officeEditionCombo.SelectedItem
+    if (-not $selectedOffice) {
+        [System.Windows.Forms.MessageBox]::Show(
+            'Selecteaza o editie Office.',
+            'Windows Toolkit'
+        ) | Out-Null
+        return
+    }
+
+    $confirmation = [System.Windows.Forms.MessageBox]::Show(
+        "Se va instala $($selectedOffice.Name). Operatiunea poate dura si poate modifica o editie Click-to-Run existenta. Ai nevoie de licenta potrivita pentru activare. Continui?",
+        'Confirma instalarea Microsoft Office',
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Question,
+        [System.Windows.Forms.MessageBoxDefaultButton]::Button2
+    )
+    if ($confirmation -ne [System.Windows.Forms.DialogResult]::Yes) {
+        return
+    }
+
     $officeDownloadButton.Enabled = $false
-    $installerPath = $null
     try {
-        $selectedOffice = $officeEditionCombo.SelectedItem
-        if (-not $selectedOffice) {
-            throw 'Selecteaza o editie Office.'
-        }
-
-        $downloadsPath = $null
-        $shellFoldersPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
-        $downloadsProperty = '{374DE290-123F-4565-9164-39C4925E467B}'
-        $shellFolders = Get-ItemProperty -Path $shellFoldersPath -ErrorAction SilentlyContinue
-        if ($shellFolders) {
-            $configuredDownloads = $shellFolders.PSObject.Properties[$downloadsProperty].Value
-            if ($configuredDownloads) {
-                $downloadsPath = [Environment]::ExpandEnvironmentVariables($configuredDownloads)
-            }
-        }
-
-        if (-not $downloadsPath) {
-            $shell = New-Object -ComObject Shell.Application
-            $downloadsFolder = $shell.NameSpace('shell:Downloads')
-            if ($downloadsFolder -and $downloadsFolder.Self.Path) {
-                $downloadsPath = $downloadsFolder.Self.Path
-            }
-        }
-
-        if (-not $downloadsPath) {
-            throw 'Nu s-a putut determina locatia folderului Downloads.'
-        }
-
-        $installerName = 'OfficeSetup_{0}_{1}.exe' -f `
-            $selectedOffice.Product,
-            [Guid]::NewGuid().ToString('N')
-        $installerPath = Join-Path -Path $downloadsPath -ChildPath $installerName
-        $officeUrl = 'https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID={0}&platform={1}&language=en-us&version=O16GA' -f `
-            $selectedOffice.Product,
-            $selectedOffice.Platform
-
-        Invoke-RemoteFileDownload `
-            -Url $officeUrl `
-            -Destination $installerPath | Out-Null
-
-        Show-Status 'Se verifica semnatura installerului Microsoft Office...'
-        $signature = Get-AuthenticodeSignature -FilePath $installerPath -ErrorAction Stop
-        if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
-            $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
-            throw 'Semnatura installerului nu este valida sau nu apartine Microsoft. Fisierul nu va fi pornit.'
-        }
-
-        Show-Status "Se porneste instalarea $($selectedOffice.Name)..."
-        Start-Process -FilePath $installerPath -ErrorAction Stop
-        Show-Status "Installerul $($selectedOffice.Name) a pornit. Urmeaza pasii din fereastra Office."
+        $exitCode = Install-OfficeEdition -Edition $selectedOffice
+        $restartNote = if ($exitCode -eq 3010) { ' Este necesara repornirea Windows.' } else { '' }
+        Show-Status "$($selectedOffice.Name) instalat si confirmat in configuratia Office.$restartNote"
+        [System.Windows.Forms.MessageBox]::Show(
+            "$($selectedOffice.Name) a fost instalat si confirmat.$restartNote",
+            'Windows Toolkit - Office instalat',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
     }
     catch {
-        Show-Status 'Descarcarea sau pornirea installerului Microsoft 365 a esuat.'
+        Show-Status "Instalarea $($selectedOffice.Name) a esuat."
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
-            'Windows Toolkit - Eroare',
+            'Windows Toolkit - Instalare Office esuata',
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
