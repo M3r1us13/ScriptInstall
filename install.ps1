@@ -3,6 +3,40 @@
 
 $ErrorActionPreference = 'Continue'
 
+# ==============================
+# Auto-elevare drepturi Administrator (UAC)
+# ==============================
+$currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$currentPrincipal = [Security.Principal.WindowsPrincipal]::new($currentIdentity)
+
+if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if ([string]::IsNullOrWhiteSpace($PSCommandPath)) {
+        Write-Host 'Ruleaza scriptul dintr-un fisier .ps1 pentru auto-elevare sau porneste consola direct ca Administrator.' -ForegroundColor Red
+        Start-Sleep -Seconds 3
+        exit 1
+    }
+
+    $psExecutable = if ($PSVersionTable.PSEdition -eq 'Core') {
+        Join-Path -Path $PSHOME -ChildPath 'pwsh.exe'
+    }
+    else {
+        Join-Path -Path $PSHOME -ChildPath 'powershell.exe'
+    }
+
+    try {
+        Start-Process `
+            -FilePath $psExecutable `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath)) `
+            -Verb RunAs `
+            -ErrorAction Stop | Out-Null
+    }
+    catch {
+        Write-Host 'Elevarea la drepturi de Administrator a fost anulata sau a esuat.' -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+        exit 1
+    }
+    exit 0
+}
 
 $logoColor = [ConsoleColor]::DarkYellow
 $textColor = [ConsoleColor]::Gray
@@ -254,8 +288,6 @@ $script:Theme = @{
     DangerHover = [System.Drawing.ColorTranslator]::FromHtml('#991B1B')
     DisabledBg  = [System.Drawing.ColorTranslator]::FromHtml('#334155')
     DisabledFg  = [System.Drawing.ColorTranslator]::FromHtml('#6B7280')
-    Ok          = [System.Drawing.ColorTranslator]::FromHtml('#10B981')
-    Warn        = [System.Drawing.ColorTranslator]::FromHtml('#F59E0B')
 }
 
 $script:FontBody = New-Object System.Drawing.Font('Segoe UI', 9.5)
@@ -528,6 +560,64 @@ function Wait-ForProcessWithProgress {
         if ($script:progressTrack -and $script:progressTrack.Tag) {
             $script:progressTrack.Tag.Left = 0
         }
+    }
+}
+
+function Invoke-WingetProcess {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments
+    )
+
+    $quotedArguments = foreach ($argument in $Arguments) {
+        $escapedArgument = [System.Text.RegularExpressions.Regex]::Replace(
+            $argument,
+            '(\\*)"',
+            '$1$1\"'
+        )
+        $escapedArgument = [System.Text.RegularExpressions.Regex]::Replace(
+            $escapedArgument,
+            '(\\+)$',
+            '$1$1'
+        )
+        '"{0}"' -f $escapedArgument
+    }
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $Path
+    $startInfo.Arguments = $quotedArguments -join ' '
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) {
+            throw "Nu s-a putut porni procesul WinGet: $Path"
+        }
+        $standardOutputTask = $process.StandardOutput.ReadToEndAsync()
+        $standardErrorTask = $process.StandardError.ReadToEndAsync()
+        $exitCode = Wait-ForProcessWithProgress -Process $process
+        $output = @()
+        foreach ($streamText in @(
+                $standardOutputTask.GetAwaiter().GetResult()
+                $standardErrorTask.GetAwaiter().GetResult()
+            )) {
+            if (-not [string]::IsNullOrEmpty($streamText)) {
+                $output += $streamText -split "`r?`n"
+            }
+        }
+
+        return [PSCustomObject]@{
+            ExitCode = [int]$exitCode
+            Output = [string[]]$output
+        }
+    }
+    finally {
+        $process.Dispose()
     }
 }
 
@@ -965,13 +1055,28 @@ function New-DesktopShortcutFromStartMenu {
 # Instalare aplicatie prin winget
 # ==============================
 
-function Assert-WinGetUserContext {
-    $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
-        [Security.Principal.WindowsIdentity]::GetCurrent()
-    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+function Test-ChocolateyPackageInstalled {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ChocolateyPath,
 
-    if ($isAdministrator) {
-        throw 'WinGet nu poate gestiona pachete instalate pentru utilizator cand toolkit-ul ruleaza ca Administrator. Inchide aplicatia si porneste-o normal, fara Run as administrator. Actiunile care necesita drepturi admin vor cere UAC separat.'
+        [Parameter(Mandatory = $true)]
+        [string]$PackageId
+    )
+
+    try {
+        $output = @(
+            & $ChocolateyPath list --local-only --exact $PackageId --limit-output --no-progress 2>&1 |
+                ForEach-Object { $_.ToString() }
+        )
+        $exitCode = $LASTEXITCODE
+        $matchedLine = $output | Where-Object {
+            $_ -match ('(?im)^' + [Regex]::Escape($PackageId) + '\|')
+        } | Select-Object -First 1
+        return ($exitCode -eq 0 -and $null -ne $matchedLine)
+    }
+    catch {
+        return $false
     }
 }
 
@@ -1106,17 +1211,6 @@ function Install-WingetPackage {
         [ref]$FailureReason
     )
 
-    try {
-        Assert-WinGetUserContext
-    }
-    catch {
-        if ($null -ne $FailureReason) {
-            $FailureReason.Value = $_.Exception.Message
-            return $false
-        }
-        throw
-    }
-
     $wingetCommand = Get-Command `
         -Name 'winget.exe' `
         -ErrorAction SilentlyContinue
@@ -1152,37 +1246,11 @@ function Install-WingetPackage {
             $arguments += @('--architecture', $Architecture)
         }
 
-        $outputPath = Join-Path `
-            -Path ([System.IO.Path]::GetTempPath()) `
-            -ChildPath ('WindowsToolkit-WinGet_{0}.out' -f [Guid]::NewGuid().ToString('N'))
-        $errorPath = Join-Path `
-            -Path ([System.IO.Path]::GetTempPath()) `
-            -ChildPath ('WindowsToolkit-WinGet_{0}.err' -f [Guid]::NewGuid().ToString('N'))
-        $output = @()
-        try {
-            $process = Start-Process `
-                -FilePath $wingetCommand.Source `
-                -ArgumentList $arguments `
-                -RedirectStandardOutput $outputPath `
-                -RedirectStandardError $errorPath `
-                -PassThru `
-                -WindowStyle Hidden `
-                -ErrorAction Stop
-            $exitCode = Wait-ForProcessWithProgress -Process $process
-            foreach ($outputFile in @($outputPath, $errorPath)) {
-                if (Test-Path -LiteralPath $outputFile -PathType Leaf) {
-                    $output += Get-Content -LiteralPath $outputFile -ErrorAction Stop |
-                        ForEach-Object { $_.ToString() }
-                }
-            }
-        }
-        finally {
-            foreach ($outputFile in @($outputPath, $errorPath)) {
-                if (Test-Path -LiteralPath $outputFile -PathType Leaf) {
-                    Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
-                }
-            }
-        }
+        $wingetResult = Invoke-WingetProcess `
+            -Path $wingetCommand.Source `
+            -Arguments $arguments
+        $exitCode = $wingetResult.ExitCode
+        $output = $wingetResult.Output
 
         if ($exitCode -ne 0 -and $exitCode -ne 3010) {
             $details = $output -join [Environment]::NewLine
@@ -1326,7 +1394,7 @@ function Ensure-ChocolateyAvailable {
             [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
         }
 
-        Show-Status -Message 'Se instaleaza managerul Chocolatey (este necesara confirmarea UAC)...'
+        Show-Status -Message 'Se instaleaza managerul Chocolatey...'
         $powershellPath = Join-Path `
             -Path $env:WINDIR `
             -ChildPath 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -1336,12 +1404,6 @@ function Ensure-ChocolateyAvailable {
             PassThru = $true
             WindowStyle = 'Hidden'
             ErrorAction = 'Stop'
-        }
-        $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
-            [Security.Principal.WindowsIdentity]::GetCurrent()
-        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        if (-not $isAdministrator) {
-            $startParameters.Verb = 'RunAs'
         }
         $process = Start-Process @startParameters
         $exitCode = Wait-ForProcessWithProgress -Process $process
@@ -1394,9 +1456,6 @@ function Install-ChocolateyPackages {
     $quotedLogPath = '"' + $logPath + '"'
     $arguments = 'install {0} --yes --no-progress --accept-license --log-file={1}' -f `
         ($packageIds -join ' '), $quotedLogPath
-    $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
-        [Security.Principal.WindowsIdentity]::GetCurrent()
-    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $startParameters = @{
         FilePath = $chocolateyPath
         ArgumentList = $arguments
@@ -1404,15 +1463,27 @@ function Install-ChocolateyPackages {
         WindowStyle = 'Hidden'
         ErrorAction = 'Stop'
     }
-    if (-not $isAdministrator) {
-        $startParameters.Verb = 'RunAs'
-    }
 
     try {
         Show-Status -Message "Se instaleaza $($Apps.Count) aplicatii prin Chocolatey..."
         $process = Start-Process @startParameters
         $exitCode = Wait-ForProcessWithProgress -Process $process
-        if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+        Start-Sleep -Milliseconds 500
+
+        $verifiedApps = @()
+        $unverifiedApps = @()
+        foreach ($app in $Apps) {
+            if (Test-ChocolateyPackageInstalled `
+                -ChocolateyPath $chocolateyPath `
+                -PackageId $app.ChocolateyId) {
+                $verifiedApps += $app.Name
+            }
+            else {
+                $unverifiedApps += $app.Name
+            }
+        }
+
+        if ($exitCode -ne 0 -and $exitCode -ne 3010 -and $unverifiedApps.Count -gt 0) {
             $details = ''
             if (Test-Path -LiteralPath $logPath -PathType Leaf) {
                 $details = (Get-Content -LiteralPath $logPath -Tail 30 -ErrorAction SilentlyContinue) -join [Environment]::NewLine
@@ -1420,8 +1491,13 @@ function Install-ChocolateyPackages {
             if ([string]::IsNullOrWhiteSpace($details)) {
                 $details = 'Chocolatey nu a furnizat detalii suplimentare.'
             }
-            throw "Cod Chocolatey: $exitCode.`r`n$details"
+            throw "Cod Chocolatey: $exitCode. Nu au putut fi verificate: $($unverifiedApps -join ', ').`r`n$details"
         }
+
+        if ($unverifiedApps.Count -gt 0) {
+            throw "Chocolatey nu a confirmat instalarea pentru: $($unverifiedApps -join ', ')."
+        }
+
         return $true
     }
     finally {
@@ -1508,7 +1584,6 @@ function Download-TemurinJre {
         $process = Start-Process `
             -FilePath "$env:WINDIR\System32\msiexec.exe" `
             -ArgumentList @('/i', "`"$installerPath`"") `
-            -Verb RunAs `
             -PassThru
 
         $exitCode = Wait-ForProcessWithProgress -Process $process
@@ -1558,8 +1633,7 @@ function Download-JarFix {
         Set-ProgressDetail -Label 'Executare JarFix'
         $process = Start-Process `
             -FilePath $jarFixPath `
-            -PassThru `
-            -Verb RunAs
+            -PassThru
 
         $exitCode = Wait-ForProcessWithProgress -Process $process
         if ($exitCode -ne 0) {
@@ -1797,21 +1871,6 @@ for ($navIndex = 0; $navIndex -lt $navItems.Count; $navIndex++) {
     })
 }
 $script:navIndicator.BringToFront()
-
-$isAdministrator = [Security.Principal.WindowsPrincipal]::new(
-    [Security.Principal.WindowsIdentity]::GetCurrent()
-).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$adminIndicator = New-Object System.Windows.Forms.Label
-$adminIndicator.Text = if ($isAdministrator) { '● Administrator' } else { '● Standard User' }
-$adminIndicator.ForeColor = if ($isAdministrator) { $script:Theme.Ok } else { $script:Theme.Warn }
-$adminIndicator.Font = $script:FontSmall
-$adminIndicator.Location = New-Object System.Drawing.Point(18, 0)
-$adminIndicator.Size = New-Object System.Drawing.Size(190, 24)
-$adminIndicator.Anchor = 'Left, Bottom'
-$sidebarPanel.Controls.Add($adminIndicator)
-$sidebarPanel.Add_Resize({
-    $adminIndicator.Top = $this.ClientSize.Height - 38
-})
 
 # 1. Install Apps
 $tabApps = New-ToolkitPage `
@@ -2088,7 +2147,7 @@ try {
         if ($fallbackApps.Count -gt 0) {
             $fallbackNames = ($fallbackApps | ForEach-Object { $_.Name }) -join ', '
             $fallbackChoice = [System.Windows.Forms.MessageBox]::Show(
-                "WinGet nu a putut instala: $fallbackNames.`r`n`r`nSe poate incerca Chocolatey, care instaleaza pachete din depozitul comunitar oficial si poate solicita confirmare UAC. Continui?",
+                "WinGet nu a putut instala: $fallbackNames.`r`n`r`nSe poate incerca Chocolatey, care instaleaza pachete din depozitul comunitar oficial. Continui?",
                 'Windows Toolkit - Instalare alternativa',
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Question
@@ -3098,7 +3157,7 @@ $serviceDiagnosticCard = New-CardPanel -Title 'Verificari si reparare' -X 20 -Y 
 $tabService.Controls.Add($serviceDiagnosticCard)
 
 $serviceInfoLabel = New-Object System.Windows.Forms.Label
-$serviceInfoLabel.Text = 'Comenzile de scanare se deschid intr-o fereastra separata; procesele care modifica Windows cer confirmare si, unde este necesar, UAC.'
+$serviceInfoLabel.Text = 'Comenzile de scanare se deschid intr-o fereastra separata; procesele care modifica Windows cer confirmare.'
 $serviceInfoLabel.Location = New-Object System.Drawing.Point(14, 42)
 $serviceInfoLabel.Size = New-Object System.Drawing.Size(670, 34)
 $serviceInfoLabel.Font = $script:FontSmall
@@ -3114,9 +3173,7 @@ function Start-ServiceCheck {
         [string]$CommandScript,
 
         [Parameter(Mandatory = $true)]
-        [string]$Confirmation,
-
-        [bool]$RequiresAdministrator = $false
+        [string]$Confirmation
     )
 
     $confirmationResult = [System.Windows.Forms.MessageBox]::Show(
@@ -3131,10 +3188,6 @@ function Start-ServiceCheck {
     }
 
     try {
-        $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
-            [Security.Principal.WindowsIdentity]::GetCurrent()
-        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-
         $consoleScript = @"
 `$ErrorActionPreference = 'Stop'
 `$Host.UI.RawUI.WindowTitle = 'Windows Toolkit - $Title'
@@ -3166,10 +3219,6 @@ Read-Host 'Gata'
             ArgumentList = $arguments
             ErrorAction = 'Stop'
         }
-        if ($RequiresAdministrator -and -not $isAdministrator) {
-            $startParameters.Verb = 'RunAs'
-        }
-
         Start-Process @startParameters | Out-Null
         Show-Status "$Title a fost pornit intr-o fereastra separata."
     }
@@ -3184,29 +3233,27 @@ Read-Host 'Gata'
     }
 }
 
-$dismButton = New-ModernButton -Text '[Admin] Reparare Windows (DISM)' -Width 320 -Height 34 -Variant 'Secondary'
+$dismButton = New-ModernButton -Text 'Reparare Windows (DISM)' -Width 320 -Height 34 -Variant 'Secondary'
 $dismButton.Location = New-Object System.Drawing.Point(14, 82)
 $serviceDiagnosticCard.Controls.Add($dismButton)
 $dismButton.Add_Click({
     Start-ServiceCheck `
         -Title 'DISM RestoreHealth' `
         -CommandScript '& dism.exe /Online /Cleanup-Image /RestoreHealth; if ($LASTEXITCODE -ne 0) { throw "DISM s-a incheiat cu codul $LASTEXITCODE." }' `
-        -Confirmation 'DISM va verifica si repara imaginea Windows folosind Windows Update. Poate dura mult. Continui?' `
-        -RequiresAdministrator $true
+        -Confirmation 'DISM va verifica si repara imaginea Windows folosind Windows Update. Poate dura mult. Continui?'
 })
 
-$sfcButton = New-ModernButton -Text '[Admin] Verificare fisiere (SFC)' -Width 320 -Height 34 -Variant 'Secondary'
+$sfcButton = New-ModernButton -Text 'Verificare fisiere (SFC)' -Width 320 -Height 34 -Variant 'Secondary'
 $sfcButton.Location = New-Object System.Drawing.Point(360, 82)
 $serviceDiagnosticCard.Controls.Add($sfcButton)
 $sfcButton.Add_Click({
     Start-ServiceCheck `
         -Title 'SFC Scannow' `
         -CommandScript '& sfc.exe /scannow; if ($LASTEXITCODE -ne 0) { throw "SFC s-a incheiat cu codul $LASTEXITCODE." }' `
-        -Confirmation 'SFC va verifica si incerca sa repare fisierele de sistem Windows. Operatiunea poate dura. Continui?' `
-        -RequiresAdministrator $true
+        -Confirmation 'SFC va verifica si incerca sa repare fisierele de sistem Windows. Operatiunea poate dura. Continui?'
 })
 
-$diskCheckButton = New-ModernButton -Text '[Admin] Verificare disc (CHKDSK)' -Width 320 -Height 34 -Variant 'Secondary'
+$diskCheckButton = New-ModernButton -Text 'Verificare disc (CHKDSK)' -Width 320 -Height 34 -Variant 'Secondary'
 $diskCheckButton.Location = New-Object System.Drawing.Point(14, 124)
 $serviceDiagnosticCard.Controls.Add($diskCheckButton)
 $diskCheckButton.Add_Click({
@@ -3215,8 +3262,7 @@ $diskCheckButton.Add_Click({
     Start-ServiceCheck `
         -Title 'CHKDSK Scan' `
         -CommandScript $diskCommand `
-        -Confirmation "CHKDSK va scana discul $systemDriveForCheck online fara reparare automata sau programare la repornire. Continui?" `
-        -RequiresAdministrator $true
+        -Confirmation "CHKDSK va scana discul $systemDriveForCheck online fara reparare automata sau programare la repornire. Continui?"
 })
 
 $windowsUpdateButton = New-ModernButton -Text 'Verificare Windows Update' -Width 320 -Height 34 -Variant 'Secondary'
@@ -3236,8 +3282,7 @@ for ($index = 0; $index -lt $result.Updates.Count; $index++) {
     Start-ServiceCheck `
         -Title 'Windows Update' `
         -CommandScript $updateSearchScript `
-        -Confirmation 'Se va cauta actualizari Windows disponibile, fara a le instala. Continui?' `
-        -RequiresAdministrator $false
+        -Confirmation 'Se va cauta actualizari Windows disponibile, fara a le instala. Continui?'
 })
 
 $wingetListButton = New-ModernButton -Text 'Aplicatii instalate (winget)' -Width 320 -Height 34 -Variant 'Secondary'
@@ -3259,8 +3304,7 @@ $wingetListButton.Add_Click({
     Start-ServiceCheck `
         -Title 'Aplicatii instalate' `
         -CommandScript $wingetListScript `
-        -Confirmation 'Se va afisa lista aplicatiilor instalate recunoscute de winget. Continui?' `
-        -RequiresAdministrator $false
+        -Confirmation 'Se va afisa lista aplicatiilor instalate recunoscute de winget. Continui?'
 })
 
 $serviceNoteLabel = New-Object System.Windows.Forms.Label
@@ -3445,29 +3489,29 @@ $serviceActionGroups = @(
     [PSCustomObject]@{
         Title = 'Retea si Internet'
         Actions = @(
-            [PSCustomObject]@{ Name = 'Resetare retea & DNS'; Title = 'Resetare retea & DNS'; CommandScript = $networkResetScript; Confirmation = 'Se vor reseta cache-ul DNS, Winsock si configuratia TCP/IP. Conexiunile VPN si unele configurari de retea pot necesita refacere; este recomandata repornirea Windows. Continui?'; RequiresAdministrator = $true }
-            [PSCustomObject]@{ Name = 'Profiluri Wi-Fi (fara parole)'; Title = 'Profiluri Wi-Fi salvate'; CommandScript = $wifiProfilesScript; Confirmation = 'Se va afisa lista profilurilor Wi-Fi salvate pe acest PC, fara parole. Continui?'; RequiresAdministrator = $false }
+            [PSCustomObject]@{ Name = 'Resetare retea & DNS'; Title = 'Resetare retea & DNS'; CommandScript = $networkResetScript; Confirmation = 'Se vor reseta cache-ul DNS, Winsock si configuratia TCP/IP. Conexiunile VPN si unele configurari de retea pot necesita refacere; este recomandata repornirea Windows. Continui?' }
+            [PSCustomObject]@{ Name = 'Profiluri Wi-Fi (fara parole)'; Title = 'Profiluri Wi-Fi salvate'; CommandScript = $wifiProfilesScript; Confirmation = 'Se va afisa lista profilurilor Wi-Fi salvate pe acest PC, fara parole. Continui?' }
         )
     }
     [PSCustomObject]@{
         Title = 'Baterie si energie'
         Actions = @(
-            [PSCustomObject]@{ Name = 'Raport baterie'; Title = 'Raport baterie'; CommandScript = $batteryReportScript; Confirmation = 'Se va genera raportul bateriei in folderul temporar si se va deschide in browser. Continui?'; RequiresAdministrator = $false }
-            [PSCustomObject]@{ Name = 'Raport energie (60 sec.)'; Title = 'Raport energie'; CommandScript = $energyReportScript; Confirmation = 'Windows va monitoriza sistemul timp de 60 de secunde si va genera un raport HTML. Salveaza-ti lucrul inainte. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Raport baterie'; Title = 'Raport baterie'; CommandScript = $batteryReportScript; Confirmation = 'Se va genera raportul bateriei in folderul temporar si se va deschide in browser. Continui?' }
+            [PSCustomObject]@{ Name = 'Raport energie (60 sec.)'; Title = 'Raport energie'; CommandScript = $energyReportScript; Confirmation = 'Windows va monitoriza sistemul timp de 60 de secunde si va genera un raport HTML. Salveaza-ti lucrul inainte. Continui?' }
         )
     }
     [PSCustomObject]@{
         Title = 'Curatare si reparare sistem'
         Actions = @(
-            [PSCustomObject]@{ Name = 'Curatare fisiere temporare'; Title = 'Curatare fisiere temporare'; CommandScript = $tempCleanupScript; Confirmation = 'Se vor sterge continuturile folderelor temporare ale utilizatorului si Windows. Fisierele folosite vor fi pastrate si raportate. Continui?'; RequiresAdministrator = $true }
-            [PSCustomObject]@{ Name = 'Resetare Windows Update'; Title = 'Resetare Windows Update'; CommandScript = $windowsUpdateResetScript; Confirmation = 'Serviciile Windows Update si BITS aflate in executie vor fi oprite temporar, iar cache-ul SoftwareDistribution va fi redenumit. Windows il va recrea; backup-ul ramane pe disc. Continui?'; RequiresAdministrator = $true }
-            [PSCustomObject]@{ Name = 'Curatare componente DISM'; Title = 'Curatare componente DISM'; CommandScript = $componentCleanupScript; Confirmation = 'DISM va elimina versiunile inlocuite ale componentelor Windows. Dupa curatare, unele actualizari vechi nu vor mai putea fi dezinstalate. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Curatare fisiere temporare'; Title = 'Curatare fisiere temporare'; CommandScript = $tempCleanupScript; Confirmation = 'Se vor sterge continuturile folderelor temporare ale utilizatorului si Windows. Fisierele folosite vor fi pastrate si raportate. Continui?' }
+            [PSCustomObject]@{ Name = 'Resetare Windows Update'; Title = 'Resetare Windows Update'; CommandScript = $windowsUpdateResetScript; Confirmation = 'Serviciile Windows Update si BITS aflate in executie vor fi oprite temporar, iar cache-ul SoftwareDistribution va fi redenumit. Windows il va recrea; backup-ul ramane pe disc. Continui?' }
+            [PSCustomObject]@{ Name = 'Curatare componente DISM'; Title = 'Curatare componente DISM'; CommandScript = $componentCleanupScript; Confirmation = 'DISM va elimina versiunile inlocuite ale componentelor Windows. Dupa curatare, unele actualizari vechi nu vor mai putea fi dezinstalate. Continui?' }
         )
     }
     [PSCustomObject]@{
         Title = 'Mentenanta rapida'
         Actions = @(
-            [PSCustomObject]@{ Name = 'Creare punct restaurare'; Title = 'Punct de restaurare'; CommandScript = $restorePointScript; Confirmation = 'Se va incerca crearea punctului de restaurare „Toolkit Backup”. Este necesar ca System Protection sa fie activata; Windows poate limita crearea la un punct la 24 de ore. Continui?'; RequiresAdministrator = $true }
+            [PSCustomObject]@{ Name = 'Creare punct restaurare'; Title = 'Punct de restaurare'; CommandScript = $restorePointScript; Confirmation = 'Se va incerca crearea punctului de restaurare „Toolkit Backup”. Este necesar ca System Protection sa fie activata; Windows poate limita crearea la un punct la 24 de ore. Continui?' }
             [PSCustomObject]@{ Name = 'Testare memorie la restart'; Title = 'Windows Memory Diagnostic'; LaunchPath = 'mdsched.exe'; Confirmation = 'Windows Memory Diagnostic va oferi optiuni pentru testarea memoriei la urmatoarea repornire. Salveaza-ti lucrul inainte. Continui?' }
             [PSCustomObject]@{ Name = 'Device Manager'; Title = 'Device Manager'; LaunchPath = 'devmgmt.msc'; Confirmation = 'Se va deschide Device Manager. Continui?' }
             [PSCustomObject]@{ Name = 'Disk Management'; Title = 'Disk Management'; LaunchPath = 'diskmgmt.msc'; Confirmation = 'Se va deschide Disk Management. Nu modifica partitii sau volume daca nu esti sigur de efecte. Continui?' }
@@ -3493,7 +3537,7 @@ foreach ($groupDefinition in $serviceActionGroups) {
     for ($actionIndex = 0; $actionIndex -lt $groupDefinition.Actions.Count; $actionIndex++) {
         $action = $groupDefinition.Actions[$actionIndex]
         $buttonAction = $action
-        $actionLabel = if ($buttonAction.RequiresAdministrator) { "[Admin] $($buttonAction.Name)" } else { $buttonAction.Name }
+        $actionLabel = $buttonAction.Name
         $button = New-ModernButton -Text $actionLabel -Width 312 -Height 32 -Variant 'Secondary'
         $button.Location = New-Object System.Drawing.Point(14, (44 + ($actionIndex * 38)))
         $card.Controls.Add($button)
@@ -3504,8 +3548,7 @@ foreach ($groupDefinition in $serviceActionGroups) {
                 Start-ServiceCheck `
                     -Title $selectedAction.Title `
                     -CommandScript $selectedAction.CommandScript `
-                    -Confirmation $selectedAction.Confirmation `
-                    -RequiresAdministrator $selectedAction.RequiresAdministrator
+                    -Confirmation $selectedAction.Confirmation
             }
             else {
                 $launchArguments = @()
@@ -3897,15 +3940,12 @@ function Invoke-AppServiceWingetQuery {
         [string]$Operation
     )
 
-    Assert-WinGetUserContext
     $wingetPath = Ensure-WingetAvailable
     Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
-    $output = @(
-        & $wingetPath @Arguments 2>&1 |
-            ForEach-Object { $_.ToString() }
-    )
-    $exitCode = $LASTEXITCODE
+    $wingetResult = Invoke-WingetProcess -Path $wingetPath -Arguments $Arguments
+    $output = $wingetResult.Output
+    $exitCode = $wingetResult.ExitCode
     $details = $output -join [Environment]::NewLine
 
     if ($exitCode -ne 0) {
@@ -4093,16 +4133,13 @@ function Invoke-AppServiceWinget {
         [string]$Operation
     )
 
-    Assert-WinGetUserContext
     $wingetPath = Ensure-WingetAvailable
 
     Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
-    $output = @(
-        & $wingetPath @Arguments 2>&1 |
-            ForEach-Object { $_.ToString() }
-    )
-    $exitCode = $LASTEXITCODE
+    $wingetResult = Invoke-WingetProcess -Path $wingetPath -Arguments $Arguments
+    $output = $wingetResult.Output
+    $exitCode = $wingetResult.ExitCode
 
     if ($exitCode -ne 0 -and $exitCode -ne 3010) {
         $details = $output -join [Environment]::NewLine
@@ -4163,7 +4200,6 @@ $appServiceInstallButton.Add_Click({
         if ($wingetApps.Count -gt 0) {
             try {
                 Set-ProgressDetail -Label 'Verificare WinGet'
-                Assert-WinGetUserContext
                 Ensure-WingetAvailable | Out-Null
             }
             catch {
@@ -4664,7 +4700,7 @@ $activationCard = New-CardPanel -Title 'Windows / Office' -X 20 -Y 15 -Width 700
 $tabActivation.Controls.Add($activationCard)
 
 $activationInfo = New-Object System.Windows.Forms.Label
-$activationInfo.Text = 'Actiunile de activare necesita licenta valida si drepturi de Administrator.'
+$activationInfo.Text = 'Actiunile de activare necesita licenta valida.'
 $activationInfo.Location = New-Object System.Drawing.Point(14, 42)
 $activationInfo.Size = New-Object System.Drawing.Size(670, 20)
 $activationInfo.Font = $script:FontSmall
@@ -4834,7 +4870,6 @@ function Install-OfficeEdition {
         $installProcess = Start-Process `
             -FilePath $setupPath `
             -ArgumentList $configurationArguments `
-            -Verb RunAs `
             -Wait `
             -PassThru `
             -ErrorAction Stop
@@ -5001,21 +5036,6 @@ function Invoke-MasActivation {
         [ValidateSet('HWID', 'Ohook', 'TSforge', 'OnlineKMS')]
         [string]$Method
     )
-
-    $isAdmin = [Security.Principal.WindowsPrincipal]::new(
-        [Security.Principal.WindowsIdentity]::GetCurrent()
-    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-
-    if (-not $isAdmin) {
-        Show-Status 'Porneste scriptul din PowerShell cu drepturi de Administrator.'
-        [System.Windows.Forms.MessageBox]::Show(
-            'Pentru a rula in aceeasi consola, inchide aplicatia si porneste PowerShell cu Run as Administrator.',
-            'Windows Toolkit',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
-        ) | Out-Null
-        return
-    }
 
     $activationArguments = @{
         HWID     = '/HWID'
