@@ -466,12 +466,162 @@ function New-FlatProgressBar {
 }
 
 function Set-ProgressValue {
-    param([int]$Percent)
+    param(
+        [int]$Percent,
+        [string]$Label = ''
+    )
 
     if ($null -eq $script:progressTrack) { return }
     $clampedPercent = [Math]::Max(0, [Math]::Min(100, $Percent))
-    $script:progressTrack.Tag.Width = [int]($script:progressTrack.ClientSize.Width * ($clampedPercent / 100.0))
+    $fill = $script:progressTrack.Tag
+    $fill.Left = 0
+    $fill.Width = [int]($script:progressTrack.ClientSize.Width * ($clampedPercent / 100.0))
+    $fill.Refresh()
     $script:progressTrack.Refresh()
+    if ($script:progressLabel) {
+        $script:progressLabel.Text = if ($Label) { $Label } else { "Progres: $clampedPercent%" }
+        $script:progressLabel.Refresh()
+    }
+}
+
+function Wait-ForProcessWithProgress {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Diagnostics.Process]$Process
+    )
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 45
+    $script:progressAnimationPosition = 0
+    $timer.Add_Tick({
+        $track = $script:progressTrack
+        if ($null -eq $track -or $null -eq $track.Tag) { return }
+
+        $fill = $track.Tag
+        $fill.Width = [Math]::Min(36, $track.ClientSize.Width)
+        $travel = [Math]::Max(0, $track.ClientSize.Width - $fill.Width)
+        if ($travel -gt 0) {
+            $span = $travel * 2
+            $script:progressAnimationPosition = ($script:progressAnimationPosition + 8) % $span
+            $fill.Left = if ($script:progressAnimationPosition -le $travel) {
+                $script:progressAnimationPosition
+            }
+            else {
+                $span - $script:progressAnimationPosition
+            }
+        }
+        $fill.Refresh()
+    })
+
+    $timer.Start()
+    try {
+        while (-not $Process.HasExited) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 75
+        }
+        $Process.Refresh()
+        return $Process.ExitCode
+    }
+    finally {
+        $timer.Stop()
+        $timer.Dispose()
+        if ($script:progressTrack -and $script:progressTrack.Tag) {
+            $script:progressTrack.Tag.Left = 0
+        }
+    }
+}
+
+function Start-ProgressSequence {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Title,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 10000)]
+        [int]$Total
+    )
+
+    if ($script:progressSequence) {
+        throw "Operatiunea '$($script:progressSequence.Title)' are deja un progres activ."
+    }
+
+    $script:progressSequence = [PSCustomObject]@{
+        Title = $Title
+        Total = $Total
+        Completed = 0
+    }
+    Set-ProgressValue -Percent 0 -Label "0/$Total gata - 0%"
+}
+
+function Set-ProgressDetail {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Label
+    )
+
+    if ($script:progressSequence) {
+        $sequence = $script:progressSequence
+        $percent = [int][Math]::Floor(($sequence.Completed * 100.0) / $sequence.Total)
+        Set-ProgressValue `
+            -Percent $percent `
+            -Label "$($sequence.Completed)/$($sequence.Total) gata - $percent%"
+        if ($script:statusLabel) {
+            $script:statusLabel.Text = "Finalizat: $Label"
+            $script:statusLabel.Refresh()
+        }
+    }
+    else {
+        Set-ProgressValue -Percent 0 -Label 'Progres - 0%'
+    }
+    if ($script:statusLabel) {
+        $script:statusLabel.Text = $Label
+        $script:statusLabel.Refresh()
+    }
+}
+
+function Complete-ProgressStep {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Label
+    )
+
+    if (-not $script:progressSequence) { return }
+    if ($script:progressSequence.Completed -ge $script:progressSequence.Total) {
+        throw 'Progresul a raportat mai multe etape finalizate decat au fost declarate.'
+    }
+
+    $script:progressSequence.Completed++
+    $sequence = $script:progressSequence
+    $percent = [int][Math]::Floor(($sequence.Completed * 100.0) / $sequence.Total)
+    Set-ProgressValue `
+        -Percent $percent `
+        -Label "$($sequence.Completed)/$($sequence.Total) gata - $percent%"
+}
+
+function Complete-ProgressSequence {
+    if (-not $script:progressSequence) { return }
+    if ($script:progressSequence.Completed -ne $script:progressSequence.Total) {
+        throw "Secventa '$($script:progressSequence.Title)' s-a incheiat cu $($script:progressSequence.Completed) din $($script:progressSequence.Total) etape raportate."
+    }
+    Set-ProgressValue -Percent 100 -Label 'Gata - 100%'
+    $script:progressSequence = $null
+}
+
+function Stop-ProgressSequence {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Label
+    )
+
+    if (-not $script:progressSequence) { return }
+    $sequence = $script:progressSequence
+    $percent = [int][Math]::Floor(($sequence.Completed * 100.0) / $sequence.Total)
+    Set-ProgressValue -Percent $percent -Label "Oprit - $percent%"
+    $script:progressSequence = $null
+    if ($script:statusLabel) {
+        $script:statusLabel.Text = $Label
+        $script:statusLabel.Refresh()
+    }
 }
 
 # ==============================
@@ -503,6 +653,11 @@ function Invoke-RemoteFileDownload {
         [string]$Destination
     )
 
+    $ownsProgressSequence = $null -eq $script:progressSequence
+    if ($ownsProgressSequence) {
+Start-ProgressSequence -Title 'Descarcare' -Total 1
+    }
+
 try {
         $folder = Split-Path `
             -Path $Destination `
@@ -516,6 +671,7 @@ if (-not (Test-Path -LiteralPath $folder)) {
                 -ErrorAction Stop | Out-Null
         }
 
+        Set-ProgressDetail -Label "Descarcare $([System.IO.Path]::GetFileName($Destination))"
 Show-Status `
             -Message "Se descarca $([System.IO.Path]::GetFileName($Destination))..."
 
@@ -533,6 +689,7 @@ if ($null -ne $bitsCommand) {
                     -ErrorAction Stop
             }
             catch {
+                Set-ProgressDetail -Label 'Descarcare alternativa'
                 Show-Status `
                     -Message 'BITS a esuat. Se foloseste descarcarea alternativa.'
 
@@ -559,10 +716,23 @@ if ((Get-Item -LiteralPath $Destination -ErrorAction Stop).Length -eq 0) {
             throw "Fisierul descarcat este gol: $Destination"
         }
 
+        if ($ownsProgressSequence) {
+            Complete-ProgressStep -Label 'Descarcare terminata'
+            Complete-ProgressSequence
+        }
+        else {
+            Set-ProgressDetail -Label "Descarcat: $([System.IO.Path]::GetFileName($Destination))"
+        }
 Show-Status -Message 'Descarcarea s-a terminat.'
         return $true
     }
     catch {
+        if ($ownsProgressSequence) {
+            Stop-ProgressSequence -Label 'Descarcarea a esuat'
+        }
+        else {
+            Set-ProgressDetail -Label 'Descarcare esuata'
+        }
         Show-Status -Message 'Descarcarea a esuat.'
         throw "Eroare la descarcare: $($_.Exception.Message)"
     }
@@ -817,6 +987,7 @@ function Ensure-WingetAvailable {
     $registrationError = $null
 
     try {
+        Set-ProgressDetail -Label 'Inregistrare Microsoft App Installer'
         Show-Status -Message 'Se configureaza Microsoft App Installer...'
 
         try {
@@ -845,6 +1016,7 @@ function Ensure-WingetAvailable {
             -Url 'https://aka.ms/getwinget' `
             -Destination $installerPath | Out-Null
 
+        Set-ProgressDetail -Label 'Instalare Microsoft App Installer'
         Show-Status -Message 'Se instaleaza Microsoft App Installer...'
         Add-AppxPackage `
             -Path $installerPath `
@@ -939,6 +1111,7 @@ function Install-WingetPackage {
 
 
     try {
+        Set-ProgressDetail -Label "Instalare WinGet: $Name"
         Show-Status -Message "Se instaleaza $Name..."
 
         $arguments = @(
@@ -956,19 +1129,49 @@ function Install-WingetPackage {
             $arguments += @('--architecture', $Architecture)
         }
 
-        $process = Start-Process `
-            -FilePath $wingetCommand.Source `
-            -ArgumentList $arguments `
-            -Wait `
-            -PassThru `
-            -WindowStyle Hidden
+        $outputPath = Join-Path `
+            -Path ([System.IO.Path]::GetTempPath()) `
+            -ChildPath ('WindowsToolkit-WinGet_{0}.out' -f [Guid]::NewGuid().ToString('N'))
+        $errorPath = Join-Path `
+            -Path ([System.IO.Path]::GetTempPath()) `
+            -ChildPath ('WindowsToolkit-WinGet_{0}.err' -f [Guid]::NewGuid().ToString('N'))
+        $output = @()
+        try {
+            $process = Start-Process `
+                -FilePath $wingetCommand.Source `
+                -ArgumentList $arguments `
+                -RedirectStandardOutput $outputPath `
+                -RedirectStandardError $errorPath `
+                -PassThru `
+                -WindowStyle Hidden `
+                -ErrorAction Stop
+            $exitCode = Wait-ForProcessWithProgress -Process $process
+            foreach ($outputFile in @($outputPath, $errorPath)) {
+                if (Test-Path -LiteralPath $outputFile -PathType Leaf) {
+                    $output += Get-Content -LiteralPath $outputFile -ErrorAction Stop |
+                        ForEach-Object { $_.ToString() }
+                }
+            }
+        }
+        finally {
+            foreach ($outputFile in @($outputPath, $errorPath)) {
+                if (Test-Path -LiteralPath $outputFile -PathType Leaf) {
+                    Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
 
-        if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+        if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+            $details = $output -join [Environment]::NewLine
+            $message = "Cod winget: $exitCode"
+            if (-not [string]::IsNullOrWhiteSpace($details)) {
+                $message += "`r`n$details"
+            }
             if ($null -ne $FailureReason) {
-                $FailureReason.Value = "Cod winget: $($process.ExitCode)"
+                $FailureReason.Value = $message
             }
             Show-Status `
-                -Message "Instalarea pentru $Name a esuat. Cod: $($process.ExitCode)"
+                -Message "Instalarea pentru $Name a esuat."
 
             return $false
         }
@@ -1037,6 +1240,174 @@ function Install-WingetPackage {
     }
 }
 
+function Get-ChocolateyPackageIdForWingetId {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$WingetId
+    )
+
+    $packageIds = @{
+        'Google.Chrome' = 'googlechrome'
+        'Adobe.Acrobat.Reader.64-bit' = 'adobereader'
+        'TeamViewer.TeamViewer' = 'teamviewer'
+        'DucFabulous.UltraViewer' = 'ultraviewer'
+        'AnyDesk.AnyDesk' = 'anydesk'
+        'RARLab.WinRAR' = 'winrar'
+        'VideoLAN.VLC' = 'vlc'
+        '7zip.7zip' = '7zip'
+        'Spotify.Spotify' = 'spotify'
+        'Notepad++.Notepad++' = 'notepadplusplus'
+        'Google.EarthPro' = 'googleearthpro'
+        'Winamp.Winamp' = 'winamp'
+        'Malwarebytes.Malwarebytes' = 'malwarebytes'
+        'Valve.Steam' = 'steam'
+    }
+
+    return $packageIds[$WingetId]
+}
+
+function Get-DetectedWindowsBuild {
+    $currentVersion = Get-ItemProperty `
+        -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' `
+        -ErrorAction Stop
+    $buildNumber = 0
+    if (-not [int]::TryParse([string]$currentVersion.CurrentBuildNumber, [ref]$buildNumber)) {
+        throw 'Nu s-a putut detecta build-ul Windows din registru.'
+    }
+    return $buildNumber
+}
+
+function Ensure-ChocolateyAvailable {
+    $chocolateyCommand = Get-Command `
+        -Name 'choco.exe' `
+        -ErrorAction SilentlyContinue
+    if ($null -ne $chocolateyCommand) {
+        return $chocolateyCommand.Source
+    }
+
+    $installerPath = Join-Path `
+        -Path ([System.IO.Path]::GetTempPath()) `
+        -ChildPath ('WindowsToolkit-Chocolatey_{0}.ps1' -f [Guid]::NewGuid().ToString('N'))
+    $installerUrl = 'https://community.chocolatey.org/install.ps1'
+
+    try {
+        $previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = `
+                $previousSecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Invoke-RemoteFileDownload `
+                -Url $installerUrl `
+                -Destination $installerPath | Out-Null
+        }
+        finally {
+            [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
+        }
+
+        Show-Status -Message 'Se instaleaza managerul Chocolatey (este necesara confirmarea UAC)...'
+        $powershellPath = Join-Path `
+            -Path $env:WINDIR `
+            -ChildPath 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $startParameters = @{
+            FilePath = $powershellPath
+            ArgumentList = "-NoProfile -ExecutionPolicy Bypass -File `"$installerPath`""
+            PassThru = $true
+            WindowStyle = 'Hidden'
+            ErrorAction = 'Stop'
+        }
+        $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
+            [Security.Principal.WindowsIdentity]::GetCurrent()
+        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $isAdministrator) {
+            $startParameters.Verb = 'RunAs'
+        }
+        $process = Start-Process @startParameters
+        $exitCode = Wait-ForProcessWithProgress -Process $process
+
+        if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+            throw "Instalarea Chocolatey a esuat (cod $exitCode)."
+        }
+
+        $chocolateyPath = Join-Path `
+            -Path $env:ProgramData `
+            -ChildPath 'chocolatey\bin\choco.exe'
+        if (-not (Test-Path -LiteralPath $chocolateyPath -PathType Leaf)) {
+            $chocolateyCommand = Get-Command `
+                -Name 'choco.exe' `
+                -ErrorAction SilentlyContinue
+            if ($null -eq $chocolateyCommand) {
+                throw 'Chocolatey a raportat instalarea, dar choco.exe nu este disponibil.'
+            }
+            $chocolateyPath = $chocolateyCommand.Source
+        }
+
+        return $chocolateyPath
+    }
+    catch {
+        throw "Nu s-a putut pregati managerul alternativ Chocolatey. $($_.Exception.Message)"
+    }
+    finally {
+        if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
+            Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Install-ChocolateyPackages {
+    param(
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject[]]$Apps
+    )
+
+    $packageIds = @($Apps | ForEach-Object { $_.ChocolateyId } | Where-Object { $_ })
+    if ($packageIds.Count -ne $Apps.Count) {
+        throw 'Unele aplicatii selectate nu au un pachet Chocolatey de rezerva.'
+    }
+
+    $chocolateyPath = Ensure-ChocolateyAvailable
+    $logFolder = Join-Path -Path $env:ProgramData -ChildPath 'chocolatey\logs'
+    $logPath = Join-Path `
+        -Path $logFolder `
+        -ChildPath ('WindowsToolkit-Chocolatey_{0}.log' -f [Guid]::NewGuid().ToString('N'))
+    $quotedLogPath = '"' + $logPath + '"'
+    $arguments = 'install {0} --yes --no-progress --accept-license --log-file={1}' -f `
+        ($packageIds -join ' '), $quotedLogPath
+    $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
+        [Security.Principal.WindowsIdentity]::GetCurrent()
+    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $startParameters = @{
+        FilePath = $chocolateyPath
+        ArgumentList = $arguments
+        PassThru = $true
+        WindowStyle = 'Hidden'
+        ErrorAction = 'Stop'
+    }
+    if (-not $isAdministrator) {
+        $startParameters.Verb = 'RunAs'
+    }
+
+    try {
+        Show-Status -Message "Se instaleaza $($Apps.Count) aplicatii prin Chocolatey..."
+        $process = Start-Process @startParameters
+        $exitCode = Wait-ForProcessWithProgress -Process $process
+        if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+            $details = ''
+            if (Test-Path -LiteralPath $logPath -PathType Leaf) {
+                $details = (Get-Content -LiteralPath $logPath -Tail 30 -ErrorAction SilentlyContinue) -join [Environment]::NewLine
+            }
+            if ([string]::IsNullOrWhiteSpace($details)) {
+                $details = 'Chocolatey nu a furnizat detalii suplimentare.'
+            }
+            throw "Cod Chocolatey: $exitCode.`r`n$details"
+        }
+        return $true
+    }
+    finally {
+        if (Test-Path -LiteralPath $logPath -PathType Leaf) {
+            Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 
 function Get-DownloadsFolder {
     $downloadsFolder = [Environment]::GetFolderPath(
@@ -1079,6 +1450,7 @@ function Download-TemurinJre {
     )
 
     try {
+        Set-ProgressDetail -Label "Cautare installer Java: $Name"
         Show-Status -Message "Se cauta $Name..."
         $apiUrl = 'https://api.adoptium.net/v3/assets/latest/{0}/hotspot?architecture=x64&heap_size=normal&image_type=jre&os=windows' -f $JavaVersion
         $assets = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -ErrorAction Stop
@@ -1109,15 +1481,16 @@ function Download-TemurinJre {
         }
 
         Show-Status -Message "$Name a fost descarcat in Downloads."
+        Set-ProgressDetail -Label "Instalare Java: $Name"
         $process = Start-Process `
             -FilePath "$env:WINDIR\System32\msiexec.exe" `
             -ArgumentList @('/i', "`"$installerPath`"") `
             -Verb RunAs `
-            -Wait `
             -PassThru
 
-        if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
-            Show-Status -Message "Instalarea pentru $Name a esuat. Cod: $($process.ExitCode)"
+        $exitCode = Wait-ForProcessWithProgress -Process $process
+        if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+            Show-Status -Message "Instalarea pentru $Name a esuat. Cod: $exitCode"
             return $false
         }
 
@@ -1159,14 +1532,15 @@ function Download-JarFix {
         }
 
         Show-Status -Message 'JarFix a fost descarcat in Downloads.'
+        Set-ProgressDetail -Label 'Executare JarFix'
         $process = Start-Process `
             -FilePath $jarFixPath `
-            -Wait `
             -PassThru `
             -Verb RunAs
 
-        if ($process.ExitCode -ne 0) {
-            Show-Status -Message "JarFix s-a terminat cu codul $($process.ExitCode)."
+        $exitCode = Wait-ForProcessWithProgress -Process $process
+        if ($exitCode -ne 0) {
+            Show-Status -Message "JarFix s-a terminat cu codul $exitCode."
             return $false
         }
 
@@ -1207,7 +1581,7 @@ $contentPanel.BackColor = $script:Theme.BgMain
 
 $footerPanel = New-Object System.Windows.Forms.Panel
 $footerPanel.Dock = 'Bottom'
-$footerPanel.Height = 68
+$footerPanel.Height = 96
 $footerPanel.BackColor = $script:Theme.BgSidebar
 
 $footerDivider = New-Object System.Windows.Forms.Panel
@@ -1247,22 +1621,35 @@ $script:pageHost.BackColor = $script:Theme.BgMain
 $contentPanel.Controls.Add($script:pageHost)
 $contentPanel.Controls.Add($script:pageHeader)
 
+$script:progressSequence = $null
 $script:statusLabel = New-Object System.Windows.Forms.Label
 $script:statusLabel.Text = 'Ready'
 $script:statusLabel.Font = $script:FontSmall
 $script:statusLabel.ForeColor = $script:Theme.TextMuted
-$script:statusLabel.Location = New-Object System.Drawing.Point(235, 10)
-$script:statusLabel.Size = New-Object System.Drawing.Size(145, 22)
+$script:statusLabel.Location = New-Object System.Drawing.Point(16, 7)
+$script:statusLabel.Size = New-Object System.Drawing.Size(740, 24)
+$script:statusLabel.AutoEllipsis = $true
+$script:statusLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$script:statusLabel.Anchor = 'Top, Left, Right'
 $footerPanel.Controls.Add($script:statusLabel)
 
-$script:progressTrack = New-FlatProgressBar -Width 140 -Height 6
-$script:progressTrack.Location = New-Object System.Drawing.Point(235, 43)
+$script:progressLabel = New-Object System.Windows.Forms.Label
+$script:progressLabel.Text = 'Pregatit - 0%'
+$script:progressLabel.Font = $script:FontSmall
+$script:progressLabel.ForeColor = $script:Theme.TextMuted
+$script:progressLabel.Location = New-Object System.Drawing.Point(16, 40)
+$script:progressLabel.Size = New-Object System.Drawing.Size(145, 18)
+$script:progressLabel.AutoEllipsis = $true
+$footerPanel.Controls.Add($script:progressLabel)
+
+$script:progressTrack = New-FlatProgressBar -Width 200 -Height 6
+$script:progressTrack.Location = New-Object System.Drawing.Point(16, 66)
 $footerPanel.Controls.Add($script:progressTrack)
 
 $script:footerActionHost = New-Object System.Windows.Forms.Panel
-$script:footerActionHost.Location = New-Object System.Drawing.Point(390, 5)
-$script:footerActionHost.Size = New-Object System.Drawing.Size(620, 58)
-$script:footerActionHost.Anchor = 'Top, Right, Bottom'
+$script:footerActionHost.Location = New-Object System.Drawing.Point(390, 42)
+$script:footerActionHost.Size = New-Object System.Drawing.Size(620, 50)
+$script:footerActionHost.Anchor = 'Top, Right'
 $script:footerActionHost.BackColor = $script:Theme.BgSidebar
 $footerPanel.Controls.Add($script:footerActionHost)
 
@@ -1281,6 +1668,10 @@ $script:footerActionHost.Controls.Add($script:footerAppServicePanel)
 $footerPanel.Add_Resize({
     $script:footerActionHost.Width = [Math]::Max(500, ($this.ClientSize.Width - 390))
     $script:footerActionHost.Left = $this.ClientSize.Width - $script:footerActionHost.Width
+    $script:statusLabel.Width = [Math]::Max(145, ($this.ClientSize.Width - 32))
+    $progressWidth = [Math]::Max(120, [Math]::Min(240, ($script:footerActionHost.Left - 32)))
+    $script:progressTrack.Width = $progressWidth
+    $script:progressLabel.Width = [Math]::Min(200, $progressWidth)
 })
 $form.Controls.Add($contentPanel)
 $form.Controls.Add($sidebarPanel)
@@ -1563,27 +1954,62 @@ try {
                 Where-Object { $_.Tag.Kind -eq 'AppInstaller' }
         )
 
-        if ($wingetSelected.Count -gt 0 -or $appInstallerSelected.Count -gt 0) {
+        $needsWingetSetup = $wingetSelected.Count -gt 0 -or $appInstallerSelected.Count -gt 0
+        $progressTotal = $selected.Count
+        if ($needsWingetSetup) { $progressTotal++ }
+        Start-ProgressSequence -Title 'Install Apps' -Total $progressTotal
+
+        $wingetReady = $false
+        $wingetSetupError = ''
+        if ($needsWingetSetup) {
             try {
-                Ensure-WingetAvailable | Out-Null
+                Set-ProgressDetail -Label 'Detectare versiune Windows si WinGet'
+                $wingetCommand = Get-Command `
+                    -Name 'winget.exe' `
+                    -ErrorAction SilentlyContinue
+                if ($null -ne $wingetCommand) {
+                    $wingetReady = $true
+                    Complete-ProgressStep -Label 'WinGet existent detectat'
+                }
+                else {
+                    $windowsBuild = Get-DetectedWindowsBuild
+                    if ($windowsBuild -lt 17763) {
+                        throw "Windows build $windowsBuild nu este compatibil oficial cu WinGet; se va incerca managerul alternativ."
+                    }
+                    Ensure-WingetAvailable | Out-Null
+                    $wingetReady = $true
+                    Complete-ProgressStep -Label 'WinGet pregatit'
+                }
             }
             catch {
-                Show-Status 'Nu s-a putut pregati Microsoft App Installer.'
-                [System.Windows.Forms.MessageBox]::Show(
-                    $_.Exception.Message,
-                    'Windows Toolkit - Eroare',
-                    [System.Windows.Forms.MessageBoxButtons]::OK,
-                    [System.Windows.Forms.MessageBoxIcon]::Error
-                ) | Out-Null
-                return
+                $wingetSetupError = $_.Exception.Message
+                Complete-ProgressStep -Label 'WinGet indisponibil; fallback activ'
             }
         }
 
         $failedApps = @()
+        $fallbackApps = @()
+        $fallbackReasons = @{}
+        $completedApps = 0
         foreach ($item in $selected) {
+            Set-ProgressDetail -Label "$($completedApps + 1)/$($selected.Count): $($item.Tag.Name)"
+            $installed = $false
+            $queuedForFallback = $false
+            $failureReason = ''
+
             if ($item.Tag.Kind -eq 'AppInstaller') {
-                Show-Status -Message 'Microsoft App Installer (winget) este disponibil.'
-                $installed = $true
+                if ($wingetReady) {
+                    Show-Status -Message 'Microsoft App Installer (winget) este disponibil.'
+                    $installed = $true
+                }
+                else {
+                    $failureReason = if ($wingetSetupError) {
+                        $wingetSetupError
+                    }
+                    else {
+                        'WinGet nu este disponibil pe acest sistem.'
+                    }
+                }
             }
             elseif ($item.Tag.Kind -eq 'JarFix') {
                 $installed = Download-JarFix -Url $item.Tag.Url
@@ -1594,25 +2020,113 @@ try {
                     -Name $item.Tag.Name
             }
             else {
-                $installed = Install-WingetPackage `
-                    -Id $item.Tag.Id `
-                    -Name $item.Tag.Name `
-                    -Architecture $item.Tag.Architecture
+                if ($wingetReady) {
+                    $wingetFailureReason = ''
+                    $installed = Install-WingetPackage `
+                        -Id $item.Tag.Id `
+                        -Name $item.Tag.Name `
+                        -Architecture $item.Tag.Architecture `
+                        -FailureReason ([ref]$wingetFailureReason)
+                    if (-not $installed) {
+                        $failureReason = $wingetFailureReason
+                    }
+                }
+                else {
+                    $failureReason = $wingetSetupError
+                }
+
+                $chocolateyId = Get-ChocolateyPackageIdForWingetId -WingetId $item.Tag.Id
+                if (-not $installed -and $chocolateyId) {
+                    $fallbackApps += [PSCustomObject]@{
+                        Name = $item.Tag.Name
+                        Id = $item.Tag.Id
+                        ChocolateyId = $chocolateyId
+                    }
+                    $fallbackReasons[$item.Tag.Name] = $failureReason
+                    $queuedForFallback = $true
+                    Show-Status -Message "$($item.Tag.Name): WinGet indisponibil; se va incerca Chocolatey."
+                }
             }
 
             if (-not $installed) {
-                $failedApps += $item.Tag.Name
+                if (-not $queuedForFallback) {
+                    if (-not $failureReason) {
+                        $failureReason = 'Nu s-a gasit un manager compatibil pentru aplicatie.'
+                    }
+                    $failedApps += "$($item.Tag.Name): $failureReason"
+                }
+            }
+            $completedApps++
+            if (-not $queuedForFallback) {
+                Complete-ProgressStep -Label $item.Tag.Name
             }
         }
 
+        if ($fallbackApps.Count -gt 0) {
+            $fallbackNames = ($fallbackApps | ForEach-Object { $_.Name }) -join ', '
+            $fallbackChoice = [System.Windows.Forms.MessageBox]::Show(
+                "WinGet nu a putut instala: $fallbackNames.`r`n`r`nSe poate incerca Chocolatey, care instaleaza pachete din depozitul comunitar oficial si poate solicita confirmare UAC. Continui?",
+                'Windows Toolkit - Instalare alternativa',
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Question
+            )
+
+            if ($fallbackChoice -eq [System.Windows.Forms.DialogResult]::Yes) {
+                try {
+                    Install-ChocolateyPackages -Apps $fallbackApps | Out-Null
+                    foreach ($app in $fallbackApps) {
+                        try {
+                            $shortcutResult = New-DesktopShortcutFromStartMenu -AppName $app.Name
+                            if ($shortcutResult -eq 'Created') {
+                                Show-Status -Message "$($app.Name) instalat prin Chocolatey; shortcut creat."
+                            }
+                            elseif ($shortcutResult -eq 'AlreadyExists') {
+                                Show-Status -Message "$($app.Name) instalat prin Chocolatey; shortcut-ul exista deja."
+                            }
+                        }
+                        catch {
+                            Show-Status -Message "$($app.Name) instalat prin Chocolatey; shortcut-ul nu a putut fi creat."
+                        }
+                        Complete-ProgressStep -Label $app.Name
+                    }
+                }
+                catch {
+                    foreach ($app in $fallbackApps) {
+                        $priorFailure = $fallbackReasons[$app.Name]
+                        $failedApps += if ($priorFailure) {
+                            "$($app.Name): WinGet: $priorFailure; Chocolatey: $($_.Exception.Message)"
+                        }
+                        else {
+                            "$($app.Name): $($_.Exception.Message)"
+                        }
+                        Complete-ProgressStep -Label $app.Name
+                    }
+                }
+            }
+            else {
+                foreach ($app in $fallbackApps) {
+                    $failedApps += "$($app.Name): instalarea alternativa a fost anulata."
+                    Complete-ProgressStep -Label $app.Name
+                }
+            }
+        }
+
+        Complete-ProgressSequence
         if ($failedApps.Count -gt 0) {
-            Show-Status "Instalare terminata. Esuate: $($failedApps -join ', ')"
+            Show-Status "Instalare terminata: $($failedApps.Count) aplicatii esuate."
+            [System.Windows.Forms.MessageBox]::Show(
+                "Nu s-au putut instala toate aplicatiile:`r`n`r`n$($failedApps -join [Environment]::NewLine)",
+                'Windows Toolkit - Rezultat instalare',
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            ) | Out-Null
         }
         else {
             Show-Status 'Instalarea aplicatiilor s-a terminat.'
         }
     }
     catch {
+        Stop-ProgressSequence -Label 'Instalarea a fost oprita'
         Show-Status 'Instalarea aplicatiilor s-a oprit din cauza unei erori neasteptate.'
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
@@ -3361,6 +3875,7 @@ function Invoke-AppServiceWingetQuery {
     )
 
     $wingetPath = Ensure-WingetAvailable
+    Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
     $output = @(
         & $wingetPath @Arguments 2>&1 |
@@ -3556,6 +4071,7 @@ function Invoke-AppServiceWinget {
 
     $wingetPath = Ensure-WingetAvailable
 
+    Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
     $output = @(
         & $wingetPath @Arguments 2>&1 |
@@ -3616,10 +4132,12 @@ $appServiceInstallButton.Add_Click({
     $openedLinks = @()
     $failed = @()
     try {
+        Start-ProgressSequence -Title 'App Service - Install' -Total $selectedApps.Count
         $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
         $wingetReady = $true
         if ($wingetApps.Count -gt 0) {
             try {
+                Set-ProgressDetail -Label 'Verificare WinGet'
                 Ensure-WingetAvailable | Out-Null
             }
             catch {
@@ -3630,7 +4148,9 @@ $appServiceInstallButton.Add_Click({
             }
         }
 
+        $completedCount = 0
         foreach ($app in $selectedApps) {
+            Set-ProgressDetail -Label "$($completedCount + 1)/$($selectedApps.Count): $($app.Name)"
             if ($app.Kind -eq 'DownloadPage') {
                 try {
                     Start-Process -FilePath $app.Url -ErrorAction Stop
@@ -3639,9 +4159,13 @@ $appServiceInstallButton.Add_Click({
                 catch {
                     $failed += "$($app.Name): $($_.Exception.Message)"
                 }
+                $completedCount++
+                Complete-ProgressStep -Label $app.Name
                 continue
             }
             if (-not $wingetReady) {
+                $completedCount++
+                Complete-ProgressStep -Label "$($app.Name) - omisa, WinGet indisponibil"
                 continue
             }
 
@@ -3661,8 +4185,11 @@ $appServiceInstallButton.Add_Click({
             catch {
                 $failed += "$($app.Name): $($_.Exception.Message)"
             }
+            $completedCount++
+            Complete-ProgressStep -Label $app.Name
         }
 
+        Complete-ProgressSequence
         $report = @()
         if ($installedApps.Count -gt 0) {
             $report += "Instalate:`r`n$($installedApps -join [Environment]::NewLine)"
@@ -3688,6 +4215,7 @@ $appServiceInstallButton.Add_Click({
         ) | Out-Null
     }
     finally {
+        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
@@ -3708,15 +4236,24 @@ $appServiceCheckUpdatesButton.Add_Click({
     Set-AppServiceActionsEnabled -Enabled $false
     try {
         $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
+        $progressTotal = $selectedApps.Count
+        if ($wingetApps.Count -gt 0) { $progressTotal += 2 }
+        Start-ProgressSequence -Title 'App Service - Verificare actualizari' -Total $progressTotal
         $results = @()
         $updatesAvailable = 0
         foreach ($app in @($selectedApps | Where-Object { $_.Kind -eq 'DownloadPage' })) {
+            Set-ProgressDetail -Label "Verificare manuala: $($app.Name)"
             $results += "$($app.Name): gestionare manuala; nu poate fi verificata prin winget."
+            Complete-ProgressStep -Label "$($app.Name) - manual"
         }
 
         if ($wingetApps.Count -gt 0) {
+            Set-ProgressDetail -Label 'Citire lista aplicatiilor instalate si actualizarilor'
             $snapshot = Get-AppServiceWingetSnapshot
+            Complete-ProgressStep -Label 'Lista aplicatiilor instalate'
+            Complete-ProgressStep -Label 'Lista actualizarilor disponibile'
             foreach ($app in $wingetApps) {
+                Set-ProgressDetail -Label "Verificare: $($app.Name)"
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
                     if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
                         $results += "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
@@ -3732,9 +4269,11 @@ $appServiceCheckUpdatesButton.Add_Click({
                 else {
                     $results += "$($app.Name): este la zi."
                 }
+                Complete-ProgressStep -Label $app.Name
             }
         }
 
+        Complete-ProgressSequence
         Show-Status "Check Updates: $updatesAvailable actualizari disponibile pentru selectia curenta."
         [System.Windows.Forms.MessageBox]::Show(
             ($results -join [Environment]::NewLine),
@@ -3744,6 +4283,7 @@ $appServiceCheckUpdatesButton.Add_Click({
         ) | Out-Null
     }
     catch {
+        Stop-ProgressSequence -Label 'Verificarea actualizarilor a esuat'
         Show-Status 'Verificarea actualizarilor a esuat.'
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
@@ -3753,6 +4293,7 @@ $appServiceCheckUpdatesButton.Add_Click({
         ) | Out-Null
     }
     finally {
+        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
@@ -3784,16 +4325,25 @@ $appServiceUpdateAllButton.Add_Click({
     Set-AppServiceActionsEnabled -Enabled $false
     try {
         $wingetApps = @($selectedApps | Where-Object { $_.Kind -ne 'DownloadPage' })
+        $progressTotal = $selectedApps.Count
+        if ($wingetApps.Count -gt 0) { $progressTotal += 2 }
+        Start-ProgressSequence -Title 'App Service - Actualizare' -Total $progressTotal
         $results = @()
         $failed = @()
         $updated = 0
         foreach ($app in @($selectedApps | Where-Object { $_.Kind -eq 'DownloadPage' })) {
+            Set-ProgressDetail -Label "Omitere manuala: $($app.Name)"
             $results += "$($app.Name): descarcare/manual; omisa."
+            Complete-ProgressStep -Label "$($app.Name) - manual"
         }
 
         if ($wingetApps.Count -gt 0) {
+            Set-ProgressDetail -Label 'Citire lista instalata si actualizari'
             $snapshot = Get-AppServiceWingetSnapshot
+            Complete-ProgressStep -Label 'Lista aplicatiilor instalate'
+            Complete-ProgressStep -Label 'Lista actualizarilor disponibile'
             foreach ($app in $wingetApps) {
+                Set-ProgressDetail -Label "Verificare actualizare: $($app.Name)"
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
                     if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
                         $results += "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
@@ -3801,10 +4351,12 @@ $appServiceUpdateAllButton.Add_Click({
                     else {
                         $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
                     }
+                    Complete-ProgressStep -Label "$($app.Name) - neinstalata"
                     continue
                 }
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.UpgradeOutput -Id $app.Id)) {
                     $results += "$($app.Name): este deja la zi."
+                    Complete-ProgressStep -Label "$($app.Name) - la zi"
                     continue
                 }
 
@@ -3821,9 +4373,11 @@ $appServiceUpdateAllButton.Add_Click({
                     $failed += $message
                     $results += $message
                 }
+                Complete-ProgressStep -Label $app.Name
             }
         }
 
+        Complete-ProgressSequence
         Show-Status "Update Selected: $updated actualizate, $($failed.Count) esuate."
         [System.Windows.Forms.MessageBox]::Show(
             ($results -join [Environment]::NewLine),
@@ -3838,6 +4392,7 @@ $appServiceUpdateAllButton.Add_Click({
         ) | Out-Null
     }
     catch {
+        Stop-ProgressSequence -Label 'Actualizarea a esuat'
         Show-Status 'Actualizarea selectiei a esuat.'
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
@@ -3847,6 +4402,7 @@ $appServiceUpdateAllButton.Add_Click({
         ) | Out-Null
     }
     finally {
+        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
@@ -3877,20 +4433,24 @@ $appServiceRepairButton.Add_Click({
 
     Set-AppServiceActionsEnabled -Enabled $false
     try {
+        Start-ProgressSequence -Title 'App Service - Reparare' -Total $selectedApps.Count
         $results = @()
         $failed = @()
         $repaired = 0
         $manualOnly = 0
         foreach ($app in $selectedApps) {
+            Set-ProgressDetail -Label "$($app.Name)"
             if ($app.Kind -eq 'DownloadPage') {
                 $manualOnly++
                 $results += "$($app.Name): manual/bootabila; repararea nu este gestionata de winget."
+                Complete-ProgressStep -Label "$($app.Name) - manual"
                 continue
             }
             if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
                 $message = "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
                 $failed += $message
                 $results += $message
+                Complete-ProgressStep -Label "$($app.Name) - nerecunoscuta"
                 continue
             }
             try {
@@ -3906,7 +4466,9 @@ $appServiceRepairButton.Add_Click({
                 $failed += $message
                 $results += $message
             }
+            Complete-ProgressStep -Label $app.Name
         }
+        Complete-ProgressSequence
         Show-Status "Repair: $repaired reparate, $manualOnly manuale, $($failed.Count) esuate."
         [System.Windows.Forms.MessageBox]::Show(
             ($results -join [Environment]::NewLine),
@@ -3921,6 +4483,7 @@ $appServiceRepairButton.Add_Click({
         ) | Out-Null
     }
     finally {
+        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
@@ -3963,6 +4526,7 @@ $appServiceUninstallButton.Add_Click({
 
     Set-AppServiceActionsEnabled -Enabled $false
     try {
+        Start-ProgressSequence -Title 'App Service - Dezinstalare' -Total ($selectedApps.Count + $wingetApps.Count)
         $results = @()
         $failed = @()
         $notInstalled = @()
@@ -3970,8 +4534,10 @@ $appServiceUninstallButton.Add_Click({
         $cleanedOrphanApps = @()
 
         foreach ($app in $selectedApps) {
+            Set-ProgressDetail -Label "Dezinstalare: $($app.Name)"
             if ($app.Kind -eq 'DownloadPage') {
                 $results += "$($app.Name): descarcare/manuala; dezinstalarea trebuie facuta manual."
+                Complete-ProgressStep -Label "$($app.Name) - manual"
                 continue
             }
 
@@ -4009,25 +4575,31 @@ $appServiceUninstallButton.Add_Click({
                     $results += $message
                 }
             }
+            Complete-ProgressStep -Label $app.Name
         }
 
-        foreach ($app in $uninstalledApps) {
-            $cleanup = Remove-ServiceAppRemnants -App $app
-            if ($cleanup.Failures.Count -gt 0) {
-                foreach ($failure in $cleanup.Failures) {
-                    $failed += $failure
-                    $results += $failure
+        foreach ($app in $wingetApps) {
+            Set-ProgressDetail -Label "Curatare urme: $($app.Name)"
+            if ($uninstalledApps -contains $app) {
+                $cleanup = Remove-ServiceAppRemnants -App $app
+                if ($cleanup.Failures.Count -gt 0) {
+                    foreach ($failure in $cleanup.Failures) {
+                        $failed += $failure
+                        $results += $failure
+                    }
+                }
+                $removedCount = $cleanup.Removed.Count
+                if ($cleanup.Failures.Count -eq 0) {
+                    $results += "$($app.Name): dezinstalata; curatari specifice sterse: $removedCount."
+                }
+                else {
+                    $results += "$($app.Name): dezinstalata; unele urme nu au putut fi sterse ($($cleanup.Failures.Count) erori)."
                 }
             }
-            $removedCount = $cleanup.Removed.Count
-            if ($cleanup.Failures.Count -eq 0) {
-                $results += "$($app.Name): dezinstalata; curatari specifice sterse: $removedCount."
-            }
-            else {
-                $results += "$($app.Name): dezinstalata; unele urme nu au putut fi sterse ($($cleanup.Failures.Count) erori)."
-            }
+            Complete-ProgressStep -Label "$($app.Name) - curatare"
         }
 
+        Complete-ProgressSequence
         Show-Status "Uninstall: $($uninstalledApps.Count) dezinstalate, $($cleanedOrphanApps.Count) pachete orfane curatate, $($notInstalled.Count) negasite, $($failed.Count) erori."
         [System.Windows.Forms.MessageBox]::Show(
             ($results -join [Environment]::NewLine),
@@ -4042,6 +4614,7 @@ $appServiceUninstallButton.Add_Click({
         ) | Out-Null
     }
     catch {
+        Stop-ProgressSequence -Label 'Dezinstalarea a esuat'
         Show-Status 'Dezinstalarea selectiei a esuat.'
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
@@ -4051,6 +4624,7 @@ $appServiceUninstallButton.Add_Click({
         ) | Out-Null
     }
     finally {
+        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
@@ -4178,11 +4752,14 @@ function Install-OfficeEdition {
     $odtUrl = 'https://download.microsoft.com/download/6c1eeb25-cf8b-41d9-8d0d-cc1dbc032140/officedeploymenttool_20527-20150.exe'
 
     try {
+        Start-ProgressSequence -Title 'Office - Instalare' -Total 4
+        Set-ProgressDetail -Label 'Pregatire configuratie Office'
         $configuration = New-OfficeInstallConfiguration -Edition $Edition
         New-Item -Path $workDirectory -ItemType Directory -ErrorAction Stop | Out-Null
         New-Item -Path $extractDirectory -ItemType Directory -ErrorAction Stop | Out-Null
         $configuration.Save($configurationPath)
 
+        Set-ProgressDetail -Label 'Descarcare Office Deployment Tool'
         Show-Status 'Se descarca Office Deployment Tool de la Microsoft...'
         Invoke-RemoteFileDownload `
             -Url $odtUrl `
@@ -4195,7 +4772,9 @@ function Install-OfficeEdition {
             $bootstrapperSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
             throw 'Semnatura Office Deployment Tool nu este valida sau nu apartine Microsoft. Fisierul nu va fi rulat.'
         }
+        Complete-ProgressStep -Label 'ODT descarcat si verificat'
 
+        Set-ProgressDetail -Label 'Extragere Office Deployment Tool'
         Show-Status 'Se pregateste installerul Office...'
         $extractArguments = '/quiet /extract:"{0}"' -f $extractDirectory
         $extractProcess = Start-Process `
@@ -4221,7 +4800,9 @@ function Install-OfficeEdition {
             $setupSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
             throw 'Semnatura setup.exe Office nu este valida sau nu apartine Microsoft. Fisierul nu va fi rulat.'
         }
+        Complete-ProgressStep -Label 'Installer Office pregatit'
 
+        Set-ProgressDetail -Label "Instalare $($Edition.Name)"
         Show-Status "Se instaleaza $($Edition.Name). Nu inchide aplicatia pana la finalizare..."
         $configurationArguments = '/configure "{0}"' -f $configurationPath
         $installProcess = Start-Process `
@@ -4234,7 +4815,9 @@ function Install-OfficeEdition {
         if ($installProcess.ExitCode -ne 0 -and $installProcess.ExitCode -ne 3010) {
             throw "Instalarea Office a esuat (cod ODT $($installProcess.ExitCode)). Verifica jurnalele Office din folderul TEMP."
         }
+        Complete-ProgressStep -Label 'Instalare Office'
 
+        Set-ProgressDetail -Label 'Verificare inregistrare Office'
         $registryPaths = @(
             'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
             'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Office\ClickToRun\Configuration'
@@ -4268,6 +4851,8 @@ function Install-OfficeEdition {
             throw "Office Deployment Tool s-a terminat, dar ID-ul $($Edition.Product) nu apare in configuratia Click-to-Run. Verifica jurnalele din folderul TEMP inainte sa incerci din nou."
         }
 
+        Complete-ProgressStep -Label 'Office verificat'
+        Complete-ProgressSequence
         return $installProcess.ExitCode
     }
     finally {
@@ -4369,6 +4954,7 @@ $officeDownloadButton.Add_Click({
         ) | Out-Null
     }
     catch {
+        Stop-ProgressSequence -Label 'Instalarea Office a esuat'
         Show-Status "Instalarea $($selectedOffice.Name) a esuat."
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
@@ -4378,6 +4964,7 @@ $officeDownloadButton.Add_Click({
         ) | Out-Null
     }
     finally {
+        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
         $officeDownloadButton.Enabled = $true
     }
 })
@@ -4532,7 +5119,12 @@ $kmsButton.Add_Click({ Invoke-MasActivation -Method 'OnlineKMS' })
 $form.PerformLayout()
 $footerActionHost.Width = [Math]::Max(500, ($footerPanel.ClientSize.Width - 390))
 $footerActionHost.Left = $footerPanel.ClientSize.Width - $footerActionHost.Width
+$statusLabel.Width = [Math]::Max(145, ($footerPanel.ClientSize.Width - 32))
+$progressWidth = [Math]::Max(120, [Math]::Min(240, ($footerActionHost.Left - 32)))
+$progressTrack.Width = $progressWidth
+$progressLabel.Width = [Math]::Min(200, $progressWidth)
 $installButton.Left = $footerInstallPanel.ClientSize.Width - $installButton.Width - 8
+Set-ProgressValue -Percent 0 -Label 'Pregatit - 0%'
 Set-AppCategoryCardLayout
 Set-ServiceAppCategoryCardLayout
 Select-ToolkitPage -PageKey 'InstallApps'
