@@ -965,6 +965,16 @@ function New-DesktopShortcutFromStartMenu {
 # Instalare aplicatie prin winget
 # ==============================
 
+function Assert-WinGetUserContext {
+    $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
+        [Security.Principal.WindowsIdentity]::GetCurrent()
+    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+    if ($isAdministrator) {
+        throw 'WinGet nu poate gestiona pachete instalate pentru utilizator cand toolkit-ul ruleaza ca Administrator. Inchide aplicatia si porneste-o normal, fara Run as administrator. Actiunile care necesita drepturi admin vor cere UAC separat.'
+    }
+}
+
 function Ensure-WingetAvailable {
     $wingetCommand = Get-Command `
         -Name 'winget.exe' `
@@ -1096,6 +1106,17 @@ function Install-WingetPackage {
         [ref]$FailureReason
     )
 
+    try {
+        Assert-WinGetUserContext
+    }
+    catch {
+        if ($null -ne $FailureReason) {
+            $FailureReason.Value = $_.Exception.Message
+            return $false
+        }
+        throw
+    }
+
     $wingetCommand = Get-Command `
         -Name 'winget.exe' `
         -ErrorAction SilentlyContinue
@@ -1119,6 +1140,8 @@ function Install-WingetPackage {
             '--id'
             $Id
             '--exact'
+            '--source'
+            'winget'
             '--silent'
             '--accept-package-agreements'
             '--accept-source-agreements'
@@ -3874,6 +3897,7 @@ function Invoke-AppServiceWingetQuery {
         [string]$Operation
     )
 
+    Assert-WinGetUserContext
     $wingetPath = Ensure-WingetAvailable
     Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
@@ -3958,10 +3982,10 @@ function Get-ServiceAppWingetPackageCleanupCandidates {
 
 function Get-AppServiceWingetSnapshot {
     $installedQuery = Invoke-AppServiceWingetQuery `
-        -Arguments @('list', '--accept-source-agreements', '--disable-interactivity') `
+        -Arguments @('list', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') `
         -Operation 'Se verifica aplicatiile instalate'
     $upgradeQuery = Invoke-AppServiceWingetQuery `
-        -Arguments @('list', '--upgrade-available', '--accept-source-agreements', '--disable-interactivity') `
+        -Arguments @('list', '--upgrade-available', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') `
         -Operation 'Se verifica actualizarile disponibile'
 
     return [PSCustomObject]@{
@@ -4069,6 +4093,7 @@ function Invoke-AppServiceWinget {
         [string]$Operation
     )
 
+    Assert-WinGetUserContext
     $wingetPath = Ensure-WingetAvailable
 
     Set-ProgressDetail -Label $Operation
@@ -4138,6 +4163,7 @@ $appServiceInstallButton.Add_Click({
         if ($wingetApps.Count -gt 0) {
             try {
                 Set-ProgressDetail -Label 'Verificare WinGet'
+                Assert-WinGetUserContext
                 Ensure-WingetAvailable | Out-Null
             }
             catch {
@@ -4362,7 +4388,7 @@ $appServiceUpdateAllButton.Add_Click({
 
                 try {
                     $exitCode = Invoke-AppServiceWinget `
-                        -Arguments @('upgrade', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
+                        -Arguments @('upgrade', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
                         -Operation "Se actualizeaza $($app.Name)"
                     $updated++
                     $restartNote = if ($exitCode -eq 3010) { ' (este necesara repornirea)' } else { '' }
@@ -4455,7 +4481,7 @@ $appServiceRepairButton.Add_Click({
             }
             try {
                 $exitCode = Invoke-AppServiceWinget `
-                    -Arguments @('repair', '--id', $app.Id, '--exact', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
+                    -Arguments @('repair', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
                     -Operation "Se repara $($app.Name)"
                 $repaired++
                 $restartNote = if ($exitCode -eq 3010) { ' (este necesara repornirea)' } else { '' }
@@ -4543,7 +4569,7 @@ $appServiceUninstallButton.Add_Click({
 
             try {
                 Invoke-AppServiceWinget `
-                    -Arguments @('uninstall', '--id', $app.Id, '--exact', '--silent', '--purge', '--accept-source-agreements', '--disable-interactivity') `
+                    -Arguments @('uninstall', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--purge', '--accept-source-agreements', '--disable-interactivity') `
                     -Operation "Se dezinstaleaza $($app.Name)" | Out-Null
                 $uninstalledApps += $app
             }
