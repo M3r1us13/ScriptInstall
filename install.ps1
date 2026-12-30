@@ -1,18 +1,23 @@
 # Terminal animation + Windows Toolkit
 # Compatibil cu Windows PowerShell 5.1 si PowerShell 7
 
+param([switch]$ElevatedRetry)
+
 $ErrorActionPreference = 'Continue'
 
 # ==============================
 # Auto-elevare drepturi Administrator (UAC)
 # ==============================
+$scriptUrl = 'https://bit.ly/get-ps1'
 $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $currentPrincipal = [Security.Principal.WindowsPrincipal]::new($currentIdentity)
 
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    if ([string]::IsNullOrWhiteSpace($PSCommandPath)) {
-        Write-Host 'Ruleaza scriptul dintr-un fisier .ps1 pentru auto-elevare sau porneste consola direct ca Administrator.' -ForegroundColor Red
-        Start-Sleep -Seconds 3
+    if ($ElevatedRetry -or $global:WindowsToolkitElevationAttempted -eq $true) {
+        Write-Host 'Elevarea la drepturi de Administrator a esuat dupa relansare. Scriptul se opreste pentru a evita o bucla UAC.' -ForegroundColor Red
+        if ([string]::IsNullOrWhiteSpace($PSCommandPath)) {
+            return
+        }
         exit 1
     }
 
@@ -23,19 +28,55 @@ if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Adm
         Join-Path -Path $PSHOME -ChildPath 'powershell.exe'
     }
 
+    Write-Host 'Se solicita permisiunea de Administrator (UAC)...'
+
+    if (-not [string]::IsNullOrWhiteSpace($PSCommandPath)) {
+        try {
+            Start-Process `
+                -FilePath $psExecutable `
+                -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-ElevatedRetry') `
+                -Verb RunAs `
+                -ErrorAction Stop | Out-Null
+        }
+        catch {
+            Write-Host 'Elevarea la drepturi de Administrator a fost anulata sau a esuat.' -ForegroundColor Yellow
+            Start-Sleep -Seconds 2
+            exit 1
+        }
+        exit 0
+    }
+
+    $escapedScriptUrl = $scriptUrl.Replace("'", "''")
+    $bootstrapCommand = @'
+$ErrorActionPreference = 'Stop'
+$global:WindowsToolkitElevationAttempted = $true
+try {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+    catch {}
+    Invoke-RestMethod -Uri '__SCRIPT_URL__' | Invoke-Expression
+}
+catch {
+    Write-Host ('Eroare la descarcarea scriptului: {0}' -f $_.Exception.Message) -ForegroundColor Red
+    Read-Host 'Apasa Enter pentru a inchide'
+}
+'@
+    $bootstrapCommand = $bootstrapCommand.Replace('__SCRIPT_URL__', $escapedScriptUrl)
+    $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrapCommand))
+
     try {
         Start-Process `
             -FilePath $psExecutable `
-            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath)) `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedCommand) `
             -Verb RunAs `
             -ErrorAction Stop | Out-Null
+        return
     }
     catch {
         Write-Host 'Elevarea la drepturi de Administrator a fost anulata sau a esuat.' -ForegroundColor Yellow
-        Start-Sleep -Seconds 2
-        exit 1
+        return
     }
-    exit 0
 }
 
 $logoColor = [ConsoleColor]::DarkYellow
