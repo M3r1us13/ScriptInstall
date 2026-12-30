@@ -1,4 +1,4 @@
-# Terminal animation + Windows Toolkit
+# Windows Toolkit - Dark WinForms
 # Compatibil cu Windows PowerShell 5.1 si PowerShell 7
 
 param([switch]$ElevatedRetry)
@@ -36,6 +36,7 @@ if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Adm
                 -FilePath $psExecutable `
                 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-ElevatedRetry') `
                 -Verb RunAs `
+                -WindowStyle Hidden `
                 -ErrorAction Stop | Out-Null
         }
         catch {
@@ -70,6 +71,7 @@ catch {
             -FilePath $psExecutable `
             -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedCommand) `
             -Verb RunAs `
+            -WindowStyle Hidden `
             -ErrorAction Stop | Out-Null
         return
     }
@@ -79,227 +81,15 @@ catch {
     }
 }
 
-$logoColor = [ConsoleColor]::DarkYellow
-$textColor = [ConsoleColor]::Gray
-$labelColor = [ConsoleColor]::DarkGray
-$accentColor = [ConsoleColor]::Yellow
-$commandColor = [ConsoleColor]::Gray
-
-$logo = @(
-    '                 .o+'
-    '                `ooo/'
-    '               `+oooo:'
-    '              `+oooooo:'
-    '              -+oooooo+:'
-    '            `/:-:++oooo+:'
-    '           `/++++/+++++++:'
-    '          `/++++++++++++++:'
-    '         `/+++ooooooooooooo/'
-    '        ./ooosssso++osssssso+'
-    '       .oossssso-````/ossssss+'
-    '      -osssssso.      :ssssssso.'
-    '     :osssssss/        osssso++.'
-    '    /ossssssss/        +ssssooo-'
-    '  `/ossssso+/:-        -:/+osssso+'
-    ' `+sso+:-`                 `.-/+oso:'
-    '`++:.                           `-/+/'
-    '.`                                 `/'
-)
-
-function Get-SafeConsoleSize {
-    try { return @([Console]::WindowWidth, [Console]::WindowHeight) }
-    catch { return @(120, 30) }
+# Hide the launcher console while keeping the WinForms application visible.
+if ($null -eq ('WindowsToolkitConsoleWindow' -as [type])) {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WindowsToolkitConsoleWindow { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); }' -ErrorAction Stop
 }
-
-function Set-SafeCursor {
-    param([int]$X, [int]$Y)
-    try {
-        $size = Get-SafeConsoleSize
-        $width = [int]$size[0]
-        $height = [int]$size[1]
-        if ($width -lt 1 -or $height -lt 1) { return }
-        if ($X -lt 0) { $X = 0 }
-        if ($Y -lt 0) { $Y = 0 }
-        if ($X -ge $width) { $X = $width - 1 }
-        if ($Y -ge $height) { $Y = $height - 1 }
-        [Console]::SetCursorPosition($X, $Y)
-    }
-    catch { }
+$consoleWindow = [WindowsToolkitConsoleWindow]::GetConsoleWindow()
+if ($consoleWindow -ne [IntPtr]::Zero) {
+    [void][WindowsToolkitConsoleWindow]::ShowWindow($consoleWindow, 0)
 }
-
-function Write-At {
-    param(
-        [int]$X,
-        [int]$Y,
-        [string]$Text,
-        [ConsoleColor]$Color = [ConsoleColor]::Gray
-    )
-    Set-SafeCursor -X $X -Y $Y
-    try {
-        [Console]::ForegroundColor = $Color
-        [Console]::Write($Text)
-    }
-    catch { Write-Host -NoNewline $Text }
-}
-
-$computerName = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { 'Computer' }
-$userName = if ($env:USERNAME) { $env:USERNAME } else { 'User' }
-$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-$computer = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
-$processor = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
-$board = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1
-$bios = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue | Select-Object -First 1
-$videoAdapters = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
-$systemDrive = if ($os -and $os.SystemDrive) { $os.SystemDrive } else { $env:SystemDrive }
-$systemDisk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$systemDrive'" -ErrorAction SilentlyContinue
-$osDetails = Get-ItemProperty `
-    -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' `
-    -ErrorAction SilentlyContinue
-
-$osName = if ($os -and $os.Caption) { $os.Caption.Trim() } else { 'Unavailable' }
-$osVersion = if ($os -and $os.Version) { $os.Version } else { 'Unavailable' }
-$osBuild = if ($os -and $os.BuildNumber) { $os.BuildNumber } else { 'Unavailable' }
-$osRelease = if ($osDetails -and $osDetails.DisplayVersion) { $osDetails.DisplayVersion } elseif ($osDetails -and $osDetails.ReleaseId) { $osDetails.ReleaseId } else { 'Unavailable' }
-$architecture = if ($os -and $os.OSArchitecture) { $os.OSArchitecture } else { 'Unavailable' }
-$systemModel = if ($computer -and $computer.Model) { $computer.Model.Trim() } else { 'Unavailable' }
-$systemManufacturer = if ($computer -and $computer.Manufacturer) { $computer.Manufacturer.Trim() } else { 'Unavailable' }
-$cpuName = if ($processor -and $processor.Name) { $processor.Name.Trim() } else { 'Unavailable' }
-$cpuCores = if ($processor -and $processor.NumberOfCores) { $processor.NumberOfCores } else { 'Unavailable' }
-$cpuThreads = if ($processor -and $processor.NumberOfLogicalProcessors) { $processor.NumberOfLogicalProcessors } else { 'Unavailable' }
-$cpuSpeed = if ($processor -and $processor.MaxClockSpeed) { '{0:N2} GHz' -f ($processor.MaxClockSpeed / 1000) } else { 'Unavailable' }
-$memoryTotal = if ($computer -and $computer.TotalPhysicalMemory) { [math]::Round($computer.TotalPhysicalMemory / 1GB, 1) } else { $null }
-$memoryFree = if ($os -and $os.FreePhysicalMemory) { [math]::Round($os.FreePhysicalMemory / 1MB, 1) } else { $null }
-$memoryInUse = if ($null -ne $memoryTotal -and $null -ne $memoryFree) { [math]::Round($memoryTotal - $memoryFree, 1) } else { $null }
-$memoryDetails = if ($null -ne $memoryTotal -and $null -ne $memoryFree) {
-    "$memoryInUse GB used / $memoryFree GB free / $memoryTotal GB total"
-}
-elseif ($null -ne $memoryTotal) {
-    "$memoryTotal GB total"
-}
-else {
-    'Unavailable'
-}
-$gpuNames = @($videoAdapters | Where-Object { $_.Name } | ForEach-Object { $_.Name.Trim() } | Select-Object -Unique)
-$gpuDetails = if ($gpuNames.Count -gt 0) { $gpuNames -join ', ' } else { 'Unavailable' }
-$boardDetails = if ($board -and ($board.Manufacturer -or $board.Product)) {
-    (@($board.Manufacturer, $board.Product) | Where-Object { $_ }) -join ' '
-}
-else {
-    'Unavailable'
-}
-$biosDetails = if ($bios) {
-    $biosValues = @($bios.Manufacturer, $bios.SMBIOSBIOSVersion) | Where-Object { $_ }
-    if ($bios.ReleaseDate) {
-        $biosValues += ([datetime]$bios.ReleaseDate).ToString('yyyy-MM-dd')
-    }
-    if ($biosValues.Count -gt 0) { $biosValues -join ' / ' } else { 'Unavailable' }
-}
-else {
-    'Unavailable'
-}
-$storageDetails = if ($systemDisk -and $systemDisk.Size -gt 0) {
-    '{0}: {1:N1} GB free / {2:N1} GB total' -f $systemDrive, ($systemDisk.FreeSpace / 1GB), ($systemDisk.Size / 1GB)
-}
-else {
-    'Unavailable'
-}
-$uptimeDetails = if ($os -and $os.LastBootUpTime) {
-    $uptime = (Get-Date) - $os.LastBootUpTime
-    '{0}d {1}h {2}m' -f [math]::Floor($uptime.TotalDays), $uptime.Hours, $uptime.Minutes
-}
-else {
-    'Unavailable'
-}
-$powerDetails = if ($computer -and $computer.PCSystemType -in @(2, 8)) { 'Laptop' } else { 'Desktop / other' }
-
-$infoEntries = @(
-    @{ Label = "$userName@$computerName"; Value = '' }
-    @{ Label = '------------------------'; Value = '' }
-    @{ Label = 'OS'; Value = $osName }
-    @{ Label = 'Release / build'; Value = "$osRelease / $osBuild ($osVersion)" }
-    @{ Label = 'Architecture'; Value = $architecture }
-    @{ Label = 'Device'; Value = "$systemManufacturer $systemModel" }
-    @{ Label = 'Device type'; Value = $powerDetails }
-    @{ Label = 'CPU'; Value = "$cpuName ($cpuCores cores / $cpuThreads threads, up to $cpuSpeed)" }
-    @{ Label = 'Memory'; Value = $memoryDetails }
-    @{ Label = 'GPU'; Value = $gpuDetails }
-    @{ Label = 'Motherboard'; Value = $boardDetails }
-    @{ Label = 'BIOS'; Value = $biosDetails }
-    @{ Label = 'System drive'; Value = $storageDetails }
-    @{ Label = 'Uptime'; Value = $uptimeDetails }
-    @{ Label = 'Shell'; Value = "PowerShell $($PSVersionTable.PSVersion)" }
-    @{ Label = 'Theme'; Value = 'Dark Terminal' }
-)
-
-$leftX = 2
-$topY = 2
-$rightX = 42
-$consoleSize = Get-SafeConsoleSize
-$maxInfoWidth = [math]::Max(24, [int]$consoleSize[0] - $rightX - 2)
-$info = New-Object System.Collections.Generic.List[string]
-foreach ($entry in $infoEntries) {
-    $text = if ($entry.Value) { '{0}: {1}' -f $entry.Label, $entry.Value } else { $entry.Label }
-    while ($text.Length -gt $maxInfoWidth) {
-        $breakAt = $text.LastIndexOf(' ', $maxInfoWidth)
-        if ($breakAt -lt 1) { $breakAt = $maxInfoWidth }
-        $info.Add($text.Substring(0, $breakAt))
-        $text = '  ' + $text.Substring($breakAt).TrimStart()
-    }
-    $info.Add($text)
-}
-
-Clear-Host
-try {
-    [Console]::BackgroundColor = [ConsoleColor]::Black
-    [Console]::ForegroundColor = $textColor
-    [Console]::CursorVisible = $false
-}
-catch { }
-
-for ($index = 0; $index -lt $info.Count; $index++) {
-    $color = if ($index -lt 2) { $accentColor } else { $textColor }
-    Write-At -X $rightX -Y ($topY + $index) -Text $info[$index] -Color $color
-}
-
-for ($lineIndex = 0; $lineIndex -lt $logo.Count; $lineIndex++) {
-    $line = $logo[$lineIndex]
-    for ($length = 1; $length -le $line.Length; $length++) {
-        Write-At -X $leftX -Y ($topY + $lineIndex) -Text $line.Substring(0, $length) -Color $logoColor
-        Start-Sleep -Milliseconds 10
-    }
-}
-
-$barY = $topY + [math]::Max($logo.Count, $info.Count) + 1
-$barX = $rightX
-$barColors = @(
-    [ConsoleColor]::DarkRed, [ConsoleColor]::Red,
-    [ConsoleColor]::DarkYellow, [ConsoleColor]::Yellow,
-    [ConsoleColor]::DarkGreen, [ConsoleColor]::Green,
-    [ConsoleColor]::DarkCyan, [ConsoleColor]::Cyan,
-    [ConsoleColor]::DarkBlue, [ConsoleColor]::Blue,
-    [ConsoleColor]::DarkMagenta, [ConsoleColor]::Magenta
-)
-for ($index = 0; $index -lt $barColors.Count; $index++) {
-    Write-At -X ($barX + ($index * 4)) -Y $barY -Text '    ' -Color $barColors[$index]
-}
-
-$promptY = $barY + 2
-$prompt = "$userName@$computerName ~\projects\scriptinstall > "
-Write-At -X $leftX -Y $promptY -Text $prompt -Color $labelColor
-$command = ' powershell.exe -NoProfile'
-$commandX = $leftX + $prompt.Length
-for ($index = 1; $index -le $command.Length; $index++) {
-    Write-At -X $commandX -Y $promptY -Text $command.Substring(0, $index) -Color $commandColor
-    Start-Sleep -Milliseconds 25
-}
-$cursorX = $commandX + $command.Length
-for ($index = 1; $index -le 4; $index++) {
-    $cursor = if (($index % 2) -eq 1) { '_' } else { ' ' }
-    Write-At -X $cursorX -Y $promptY -Text $cursor -Color $accentColor
-    Start-Sleep -Milliseconds 200
-}
-try { [Console]::CursorVisible = $true } catch { }
-
+try { $Host.UI.RawUI.WindowTitle = 'Windows Toolkit' } catch { }
 # ==============================
 # Windows Toolkit GUI
 # ==============================
@@ -329,6 +119,121 @@ $script:Theme = @{
     DangerHover = [System.Drawing.ColorTranslator]::FromHtml('#991B1B')
     DisabledBg  = [System.Drawing.ColorTranslator]::FromHtml('#334155')
     DisabledFg  = [System.Drawing.ColorTranslator]::FromHtml('#6B7280')
+}
+
+if ($null -eq ('WindowsToolkitToggleSwitch' -as [type])) {
+    Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+public sealed class WindowsToolkitToggleSwitch : Control
+{
+    private bool isChecked;
+    private bool isHovered;
+
+    public event EventHandler CheckedChanged;
+    public Color OnColor { get; set; }
+    public Color OffColor { get; set; }
+    public Color HoverColor { get; set; }
+    public Color KnobColor { get; set; }
+
+    public bool Checked
+    {
+        get { return isChecked; }
+        set
+        {
+            if (isChecked == value) return;
+            isChecked = value;
+            Invalidate();
+            EventHandler handler = CheckedChanged;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
+    }
+
+    public WindowsToolkitToggleSwitch()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        Size = new Size(90, 26);
+        Cursor = Cursors.Hand;
+        OnColor = Color.DodgerBlue;
+        OffColor = Color.Gray;
+        HoverColor = Color.SteelBlue;
+        KnobColor = Color.White;
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        isHovered = true;
+        Invalidate();
+        base.OnMouseEnter(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        isHovered = false;
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        if (Enabled) Checked = !Checked;
+        base.OnClick(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        int trackHeight = Math.Min(20, Height - 4);
+        int trackWidth = Math.Min(42, Width - 4);
+        int x = (Width - trackWidth) / 2;
+        int y = (Height - trackHeight) / 2;
+        Rectangle track = new Rectangle(x, y, trackWidth, trackHeight);
+        Color fill = !Enabled ? SystemColors.ControlDark :
+            (isHovered ? HoverColor : (isChecked ? OnColor : OffColor));
+
+        using (GraphicsPath path = new GraphicsPath())
+        using (SolidBrush trackBrush = new SolidBrush(fill))
+        using (SolidBrush knobBrush = new SolidBrush(KnobColor))
+        {
+            int diameter = trackHeight;
+            path.AddArc(track.X, track.Y, diameter, diameter, 90, 180);
+            path.AddArc(track.Right - diameter, track.Y, diameter, diameter, 270, 180);
+            path.CloseFigure();
+            e.Graphics.FillPath(trackBrush, path);
+            int knobX = isChecked ? track.Right - diameter : track.X;
+            int inset = 3;
+            e.Graphics.FillEllipse(knobBrush,
+                new Rectangle(knobX + inset, track.Y + inset, diameter - inset * 2, diameter - inset * 2));
+        }
+        TextRenderer.DrawText(e.Graphics, isChecked ? "ON" : "OFF", Font,
+            new Rectangle(track.Right + 5, 0, Math.Max(0, Width - track.Right - 5), Height),
+            Enabled ? ForeColor : SystemColors.GrayText,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+}
+'@ -ErrorAction Stop
+}
+
+function New-ToggleSwitch {
+    param(
+        [bool]$Checked = $false,
+        [bool]$Enabled = $true
+    )
+
+    $toggle = New-Object WindowsToolkitToggleSwitch
+    $toggle.OnColor = $script:Theme.Accent
+    $toggle.OffColor = $script:Theme.Secondary
+    $toggle.HoverColor = $script:Theme.AccentHover
+    $toggle.KnobColor = $script:Theme.TextPrimary
+    $toggle.ForeColor = $script:Theme.TextPrimary
+    $toggle.Enabled = $Enabled
+    $toggle.Checked = $Checked
+    return $toggle
 }
 
 $script:FontBody = New-Object System.Drawing.Font('Segoe UI', 9.5)
@@ -1399,14 +1304,11 @@ function Get-ChocolateyPackageIdForWingetId {
 }
 
 function Get-DetectedWindowsBuild {
-    $currentVersion = Get-ItemProperty `
-        -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' `
-        -ErrorAction Stop
-    $buildNumber = 0
-    if (-not [int]::TryParse([string]$currentVersion.CurrentBuildNumber, [ref]$buildNumber)) {
-        throw 'Nu s-a putut detecta build-ul Windows din registru.'
+    $buildNumber = [Environment]::OSVersion.Version.Build
+    if ($buildNumber -le 0) {
+        throw 'Nu s-a putut detecta build-ul Windows.'
     }
-    return $buildNumber
+    return [int]$buildNumber
 }
 
 function Ensure-ChocolateyAvailable {
@@ -1886,6 +1788,10 @@ function Select-ToolkitPage {
     $script:footerInstallPanel.Visible = ($PageKey -eq 'InstallApps')
     $script:footerAppServicePanel.Visible = ($PageKey -eq 'AppService')
     $script:currentPageKey = $PageKey
+    if ($PageKey -eq 'Tweaks') {
+        Set-TweaksCardLayout
+        Sync-TweaksState
+    }
 }
 
 $navItems = @(
@@ -2269,9 +2175,10 @@ $tabPerformance = New-ToolkitPage `
     -Title 'Tweaks' `
     -Subtitle 'Performanta, teme si optiuni pentru Windows.'
 
-$tweakPowerCard = New-CardPanel -Title 'Performanta si alimentare' -X 20 -Y 15 -Width 700 -Height 245
-$tweakThemeCard = New-CardPanel -Title 'Tema Windows si aplicatii' -X 20 -Y 275 -Width 700 -Height 145
-$tweakMenuCard = New-CardPanel -Title 'Meniu contextual Windows 11' -X 20 -Y 435 -Width 700 -Height 140
+$script:isSyncingTweaksUi = $true
+$tweakPowerCard = New-CardPanel -Title 'Performanta si alimentare' -X 20 -Y 15 -Width 700 -Height 360
+$tweakThemeCard = New-CardPanel -Title 'Tema Windows si aplicatii' -X 20 -Y 385 -Width 700 -Height 310
+$tweakMenuCard = New-CardPanel -Title 'Meniu contextual Windows 11' -X 20 -Y 705 -Width 700 -Height 120
 $tabPerformance.Controls.Add($tweakPowerCard)
 $tabPerformance.Controls.Add($tweakThemeCard)
 $tabPerformance.Controls.Add($tweakMenuCard)
@@ -2373,32 +2280,220 @@ public static class WindowsToolkitThemeRefresh
     }
 }
 
-$darkThemeButton = New-ModernButton -Text 'Dark - tot' -Width 320 -Height 34 -Variant 'Secondary'
-$darkThemeButton.Location = New-Object System.Drawing.Point(14, 46)
-$tweakThemeCard.Controls.Add($darkThemeButton)
-$darkThemeButton.Add_Click({
-    Set-WindowsTheme -ThemeName 'Dark' -AppsUseLightTheme 0 -SystemUsesLightTheme 0
-})
+function Get-WindowsPersonalizationState {
+    $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    $properties = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
+    $values = @{}
+    foreach ($name in @('AppsUseLightTheme', 'SystemUsesLightTheme', 'EnableTransparency', 'ColorPrevalence')) {
+        $property = if ($properties) { $properties.PSObject.Properties[$name] } else { $null }
+        if ($null -ne $property) {
+            $values[$name] = [int]$property.Value
+        }
+        elseif ($name -eq 'EnableTransparency') {
+            $values[$name] = 1
+        }
+        elseif ($name -eq 'ColorPrevalence') {
+            $values[$name] = 0
+        }
+        else {
+            $values[$name] = $null
+        }
+    }
+    return $values
+}
 
-$lightThemeButton = New-ModernButton -Text 'Light - tot' -Width 320 -Height 34 -Variant 'Secondary'
-$lightThemeButton.Location = New-Object System.Drawing.Point(360, 46)
-$tweakThemeCard.Controls.Add($lightThemeButton)
-$lightThemeButton.Add_Click({
-    Set-WindowsTheme -ThemeName 'Light' -AppsUseLightTheme 1 -SystemUsesLightTheme 1
-})
+function Set-WindowsPersonalizationValue {
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('EnableTransparency', 'ColorPrevalence')][string]$Name,
+        [Parameter(Mandatory = $true)][ValidateRange(0, 1)][int]$Value
+    )
 
-$darkAppsThemeButton = New-ModernButton -Text 'Dark apps / Light Windows' -Width 320 -Height 34 -Variant 'Secondary'
-$darkAppsThemeButton.Location = New-Object System.Drawing.Point(14, 86)
-$tweakThemeCard.Controls.Add($darkAppsThemeButton)
-$darkAppsThemeButton.Add_Click({
-    Set-WindowsTheme -ThemeName 'Dark apps / Light Windows' -AppsUseLightTheme 0 -SystemUsesLightTheme 1
-})
+    $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    New-Item -Path $path -Force -ErrorAction Stop | Out-Null
+    New-ItemProperty -LiteralPath $path -Name $Name -PropertyType DWord -Value $Value -Force -ErrorAction Stop | Out-Null
+    $written = (Get-ItemProperty -LiteralPath $path -Name $Name -ErrorAction Stop).$Name
+    if ([int]$written -ne $Value) {
+        throw "Windows nu a confirmat valoarea $Name in registru."
+    }
 
-$darkSystemThemeButton = New-ModernButton -Text 'Light apps / Dark Windows' -Width 320 -Height 34 -Variant 'Secondary'
-$darkSystemThemeButton.Location = New-Object System.Drawing.Point(360, 86)
-$tweakThemeCard.Controls.Add($darkSystemThemeButton)
-$darkSystemThemeButton.Add_Click({
-    Set-WindowsTheme -ThemeName 'Light apps / Dark Windows' -AppsUseLightTheme 1 -SystemUsesLightTheme 0
+    $state = Get-WindowsPersonalizationState
+    $appsValue = if ($null -eq $state.AppsUseLightTheme) { 1 } else { [int]$state.AppsUseLightTheme }
+    $systemValue = if ($null -eq $state.SystemUsesLightTheme) { 1 } else { [int]$state.SystemUsesLightTheme }
+    Set-WindowsTheme -ThemeName 'Personalizare' -AppsUseLightTheme $appsValue -SystemUsesLightTheme $systemValue
+}
+
+function Sync-TweaksThemeState {
+    if ($null -eq $script:themeStateLabel) { return }
+    $state = Get-WindowsPersonalizationState
+    $appsDark = $state.AppsUseLightTheme -eq 0
+    $systemDark = $state.SystemUsesLightTheme -eq 0
+
+    if ($null -eq $state.AppsUseLightTheme -or $null -eq $state.SystemUsesLightTheme) {
+        $script:themeStateLabel.Text = 'Stare curenta: Implicit (cel putin o valoare nu este configurata)'
+        $script:themeMasterStateLabel.Text = 'Implicit'
+    }
+    elseif ($appsDark -and $systemDark) {
+        $script:themeStateLabel.Text = 'Stare curenta: Dark (Sistem & Aplicatii)'
+        $script:themeMasterStateLabel.Text = 'Dark'
+    }
+    elseif (-not $appsDark -and -not $systemDark) {
+        $script:themeStateLabel.Text = 'Stare curenta: Light (Sistem & Aplicatii)'
+        $script:themeMasterStateLabel.Text = 'Light'
+    }
+    else {
+        $appsLabel = if ($appsDark) { 'Dark' } else { 'Light' }
+        $systemLabel = if ($systemDark) { 'Dark' } else { 'Light' }
+        $script:themeStateLabel.Text = "Stare curenta: Mixt (Aplicatii: $appsLabel | Windows: $systemLabel)"
+        $script:themeMasterStateLabel.Text = 'Mixt'
+    }
+
+    $script:isSyncingTweaksUi = $true
+    try {
+        $script:themeMasterToggle.Checked = ($appsDark -and $systemDark)
+        $script:themeAppsToggle.Checked = $appsDark
+        $script:themeSystemToggle.Checked = $systemDark
+        $script:themeTransparencyToggle.Checked = ($state.EnableTransparency -eq 1)
+        $script:themeAccentToggle.Checked = ($state.ColorPrevalence -eq 1)
+    }
+    finally {
+        $script:isSyncingTweaksUi = $false
+    }
+}
+
+$script:themeStateLabel = New-Object System.Windows.Forms.Label
+$script:themeStateLabel.Location = New-Object System.Drawing.Point(14, 40)
+$script:themeStateLabel.Size = New-Object System.Drawing.Size(480, 22)
+$script:themeStateLabel.Font = $script:FontSmall
+$script:themeStateLabel.ForeColor = $script:Theme.TextMuted
+$tweakThemeCard.Controls.Add($script:themeStateLabel)
+
+$themeRefreshButton = New-ModernButton -Text 'Reimprospateaza starea' -Width 170 -Height 30 -Variant 'Secondary'
+$themeRefreshButton.Location = New-Object System.Drawing.Point(510, 36)
+$themeRefreshButton.Add_Click({ Sync-TweaksState })
+$tweakThemeCard.Controls.Add($themeRefreshButton)
+
+$script:themeMasterToggle = New-ToggleSwitch
+$script:themeMasterToggle.Location = New-Object System.Drawing.Point(16, 76)
+$tweakThemeCard.Controls.Add($script:themeMasterToggle)
+$themeMasterTitle = New-Object System.Windows.Forms.Label
+$themeMasterTitle.Text = 'Mod Intunecat (Tot sistemul)'
+$themeMasterTitle.Location = New-Object System.Drawing.Point(116, 73)
+$themeMasterTitle.Size = New-Object System.Drawing.Size(400, 20)
+$themeMasterTitle.ForeColor = $script:Theme.TextPrimary
+$themeMasterTitle.Font = $script:FontBody
+$tweakThemeCard.Controls.Add($themeMasterTitle)
+$themeMasterDescription = New-Object System.Windows.Forms.Label
+$themeMasterDescription.Text = 'Comuta simultan tema Windows si tema aplicatiilor.'
+$themeMasterDescription.Location = New-Object System.Drawing.Point(116, 92)
+$themeMasterDescription.Size = New-Object System.Drawing.Size(410, 18)
+$themeMasterDescription.ForeColor = $script:Theme.TextMuted
+$themeMasterDescription.Font = $script:FontSmall
+$tweakThemeCard.Controls.Add($themeMasterDescription)
+$script:themeMasterStateLabel = New-Object System.Windows.Forms.Label
+$script:themeMasterStateLabel.Location = New-Object System.Drawing.Point(510, 80)
+$script:themeMasterStateLabel.Size = New-Object System.Drawing.Size(150, 20)
+$script:themeMasterStateLabel.ForeColor = $script:Theme.Accent
+$tweakThemeCard.Controls.Add($script:themeMasterStateLabel)
+
+$script:themeAppsToggle = New-ToggleSwitch
+$script:themeAppsToggle.Location = New-Object System.Drawing.Point(16, 120)
+$tweakThemeCard.Controls.Add($script:themeAppsToggle)
+$themeAppsTitle = New-Object System.Windows.Forms.Label
+$themeAppsTitle.Text = 'Tema Aplicatii (Apps)'
+$themeAppsTitle.Location = New-Object System.Drawing.Point(116, 117)
+$themeAppsTitle.Size = New-Object System.Drawing.Size(410, 20)
+$themeAppsTitle.ForeColor = $script:Theme.TextPrimary
+$tweakThemeCard.Controls.Add($themeAppsTitle)
+$themeAppsDescription = New-Object System.Windows.Forms.Label
+$themeAppsDescription.Text = 'Light (OFF) / Dark (ON) - setarea AppsUseLightTheme.'
+$themeAppsDescription.Location = New-Object System.Drawing.Point(116, 136)
+$themeAppsDescription.Size = New-Object System.Drawing.Size(460, 18)
+$themeAppsDescription.ForeColor = $script:Theme.TextMuted
+$themeAppsDescription.Font = $script:FontSmall
+$tweakThemeCard.Controls.Add($themeAppsDescription)
+
+$script:themeSystemToggle = New-ToggleSwitch
+$script:themeSystemToggle.Location = New-Object System.Drawing.Point(16, 164)
+$tweakThemeCard.Controls.Add($script:themeSystemToggle)
+$themeSystemTitle = New-Object System.Windows.Forms.Label
+$themeSystemTitle.Text = 'Tema Sistem Windows (Taskbar / Start)'
+$themeSystemTitle.Location = New-Object System.Drawing.Point(116, 161)
+$themeSystemTitle.Size = New-Object System.Drawing.Size(450, 20)
+$themeSystemTitle.ForeColor = $script:Theme.TextPrimary
+$tweakThemeCard.Controls.Add($themeSystemTitle)
+$themeSystemDescription = New-Object System.Windows.Forms.Label
+$themeSystemDescription.Text = 'Light (OFF) / Dark (ON) - setarea SystemUsesLightTheme.'
+$themeSystemDescription.Location = New-Object System.Drawing.Point(116, 180)
+$themeSystemDescription.Size = New-Object System.Drawing.Size(460, 18)
+$themeSystemDescription.ForeColor = $script:Theme.TextMuted
+$themeSystemDescription.Font = $script:FontSmall
+$tweakThemeCard.Controls.Add($themeSystemDescription)
+
+$script:themeTransparencyToggle = New-ToggleSwitch
+$script:themeTransparencyToggle.Location = New-Object System.Drawing.Point(16, 208)
+$tweakThemeCard.Controls.Add($script:themeTransparencyToggle)
+$themeTransparencyTitle = New-Object System.Windows.Forms.Label
+$themeTransparencyTitle.Text = 'Efecte de transparenta (Mica / Acrylic)'
+$themeTransparencyTitle.Location = New-Object System.Drawing.Point(116, 205)
+$themeTransparencyTitle.Size = New-Object System.Drawing.Size(460, 20)
+$themeTransparencyTitle.ForeColor = $script:Theme.TextPrimary
+$tweakThemeCard.Controls.Add($themeTransparencyTitle)
+$themeTransparencyDescription = New-Object System.Windows.Forms.Label
+$themeTransparencyDescription.Text = 'Comuta EnableTransparency din setarile de personalizare.'
+$themeTransparencyDescription.Location = New-Object System.Drawing.Point(116, 224)
+$themeTransparencyDescription.Size = New-Object System.Drawing.Size(460, 18)
+$themeTransparencyDescription.ForeColor = $script:Theme.TextMuted
+$themeTransparencyDescription.Font = $script:FontSmall
+$tweakThemeCard.Controls.Add($themeTransparencyDescription)
+
+$script:themeAccentToggle = New-ToggleSwitch
+$script:themeAccentToggle.Location = New-Object System.Drawing.Point(16, 252)
+$tweakThemeCard.Controls.Add($script:themeAccentToggle)
+$themeAccentTitle = New-Object System.Windows.Forms.Label
+$themeAccentTitle.Text = 'Culoare accent pe Start si Taskbar'
+$themeAccentTitle.Location = New-Object System.Drawing.Point(116, 249)
+$themeAccentTitle.Size = New-Object System.Drawing.Size(460, 20)
+$themeAccentTitle.ForeColor = $script:Theme.TextPrimary
+$tweakThemeCard.Controls.Add($themeAccentTitle)
+$themeAccentDescription = New-Object System.Windows.Forms.Label
+$themeAccentDescription.Text = 'Comuta ColorPrevalence din setarile de personalizare.'
+$themeAccentDescription.Location = New-Object System.Drawing.Point(116, 268)
+$themeAccentDescription.Size = New-Object System.Drawing.Size(460, 18)
+$themeAccentDescription.ForeColor = $script:Theme.TextMuted
+$themeAccentDescription.Font = $script:FontSmall
+$tweakThemeCard.Controls.Add($themeAccentDescription)
+
+$script:themeMasterToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    $value = if ($script:themeMasterToggle.Checked) { 0 } else { 1 }
+    Set-WindowsTheme -ThemeName 'Master' -AppsUseLightTheme $value -SystemUsesLightTheme $value
+    Sync-TweaksThemeState
+})
+$script:themeAppsToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    $current = Get-WindowsPersonalizationState
+    $appsValue = if ($script:themeAppsToggle.Checked) { 0 } else { 1 }
+    $systemValue = if ($null -eq $current.SystemUsesLightTheme) { 1 } else { [int]$current.SystemUsesLightTheme }
+    Set-WindowsTheme -ThemeName 'Aplicatii' -AppsUseLightTheme $appsValue -SystemUsesLightTheme $systemValue
+    Sync-TweaksThemeState
+})
+$script:themeSystemToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    $current = Get-WindowsPersonalizationState
+    $appsValue = if ($null -eq $current.AppsUseLightTheme) { 1 } else { [int]$current.AppsUseLightTheme }
+    $systemValue = if ($script:themeSystemToggle.Checked) { 0 } else { 1 }
+    Set-WindowsTheme -ThemeName 'Windows' -AppsUseLightTheme $appsValue -SystemUsesLightTheme $systemValue
+    Sync-TweaksThemeState
+})
+$script:themeTransparencyToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    Set-WindowsPersonalizationValue -Name 'EnableTransparency' -Value ([int]$script:themeTransparencyToggle.Checked)
+    Sync-TweaksThemeState
+})
+$script:themeAccentToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    Set-WindowsPersonalizationValue -Name 'ColorPrevalence' -Value ([int]$script:themeAccentToggle.Checked)
+    Sync-TweaksThemeState
 })
 
 # ==============================
@@ -2407,8 +2502,7 @@ $darkSystemThemeButton.Add_Click({
 
 $oldMenuSubKey = 'Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
 $oldMenuInprocSubKey = "$oldMenuSubKey\InprocServer32"
-$windowsBuild = 0
-[void][int]::TryParse([string]$os.BuildNumber, [ref]$windowsBuild)
+$windowsBuild = [Environment]::OSVersion.Version.Build
 
 $oldMenuLabel = New-Object System.Windows.Forms.Label
 $oldMenuLabel.Text = 'Schimba meniul contextual intre varianta clasica si cea noua.'
@@ -2572,93 +2666,97 @@ function Set-Windows11ContextMenu {
     }
 }
 
-$oldMenuButton = New-ModernButton -Text 'Activeaza meniul clasic' -Width 250 -Height 34 -Variant 'Secondary'
-$oldMenuButton.Location = New-Object System.Drawing.Point(14, 91)
-$oldMenuButton.Enabled = $windowsBuild -ge 22000
-$tweakMenuCard.Controls.Add($oldMenuButton)
+$oldMenuLabel.Text = 'Comuta intre meniul contextual clasic si meniul nou Windows 11.'
 
-$oldMenuButton.Add_Click({
+function Get-ClassicContextMenuState {
+    $key = $null
+    try {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($oldMenuInprocSubKey, $false)
+        if ($null -eq $key -or $key.GetValueNames() -notcontains '') {
+            return $false
+        }
+        $defaultValue = $key.GetValue('', $null)
+        return ($defaultValue -is [string] -and $defaultValue -eq '')
+    }
+    finally {
+        if ($null -ne $key) { $key.Close() }
+    }
+}
+
+$script:contextMenuToggle = New-ToggleSwitch -Enabled ($windowsBuild -ge 22000)
+$script:contextMenuToggle.Location = New-Object System.Drawing.Point(16, 91)
+$tweakMenuCard.Controls.Add($script:contextMenuToggle)
+$script:contextMenuStateLabel = New-Object System.Windows.Forms.Label
+$script:contextMenuStateLabel.Location = New-Object System.Drawing.Point(116, 91)
+$script:contextMenuStateLabel.Size = New-Object System.Drawing.Size(580, 24)
+$script:contextMenuStateLabel.ForeColor = $script:Theme.TextMuted
+$tweakMenuCard.Controls.Add($script:contextMenuStateLabel)
+
+function Sync-ContextMenuToggle {
+    if ($null -eq $script:contextMenuToggle) { return }
+    $classic = Get-ClassicContextMenuState
+    $script:isSyncingTweaksUi = $true
+    try {
+        $script:contextMenuToggle.Checked = $classic
+        $script:contextMenuToggle.Enabled = ($windowsBuild -ge 22000)
+    }
+    finally {
+        $script:isSyncingTweaksUi = $false
+    }
+    if ($windowsBuild -lt 22000) {
+        $script:contextMenuStateLabel.Text = 'Indisponibil: Windows 10 foloseste deja meniul contextual clasic.'
+    }
+    elseif ($classic) {
+        $script:contextMenuStateLabel.Text = 'Stare curenta: Meniu contextual clasic activ.'
+    }
+    else {
+        $script:contextMenuStateLabel.Text = 'Stare curenta: Meniu contextual nou Windows 11.'
+    }
+}
+
+$script:contextMenuToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    if ($windowsBuild -lt 22000) {
+        Sync-ContextMenuToggle
+        return
+    }
+
+    $enableClassic = $script:contextMenuToggle.Checked
+    $confirmationText = if ($enableClassic) {
+        'Se va activa meniul contextual clasic si se va reporni Explorer. Ferestrele File Explorer deschise se pot inchide. Continui?'
+    }
+    else {
+        'Se va restaura meniul contextual nou Windows 11 si se va reporni Explorer. Continui?'
+    }
     $confirmation = [System.Windows.Forms.MessageBox]::Show(
-        'Se va activa meniul contextual clasic si se va reporni Explorer. Ferestrele File Explorer deschise se pot inchide. Continui?',
-        'Confirmare - Meniu clasic',
+        $confirmationText,
+        'Confirma schimbarea meniului contextual',
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question,
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2
     )
     if ($confirmation -ne [System.Windows.Forms.DialogResult]::Yes) {
+        Sync-ContextMenuToggle
         return
     }
 
-    $oldMenuButton.Enabled = $false
-    $restoreMenuButton.Enabled = $false
     try {
-        Show-Status 'Se activeaza meniul contextual clasic...'
-        $changed = Set-Windows11ContextMenu -UseClassicMenu $true
+        $changed = Set-Windows11ContextMenu -UseClassicMenu $enableClassic
         if ($changed) {
             Restart-ExplorerForMenuChange
-            Show-Status 'Meniul contextual clasic este activ. Explorer a repornit.'
         }
-        else {
-            Show-Status 'Meniul contextual clasic este deja activ.'
-        }
+        Show-Status $(if ($enableClassic) { 'Meniul contextual clasic este activ.' } else { 'Meniul contextual Windows 11 este activ.' })
     }
     catch {
-        Show-Status 'Activarea meniului contextual clasic a esuat.'
         [System.Windows.Forms.MessageBox]::Show(
-            "Eroare la activarea meniului contextual clasic:`r`n$($_.Exception.Message)",
+            $_.Exception.Message,
             'Windows Toolkit - Eroare',
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
     }
     finally {
-        $oldMenuButton.Enabled = $true
-        $restoreMenuButton.Enabled = $true
-    }
-})
-
-$restoreMenuButton = New-ModernButton -Text 'Meniu nou Windows 11' -Width 250 -Height 34 -Variant 'Secondary'
-$restoreMenuButton.Location = New-Object System.Drawing.Point(280, 91)
-$restoreMenuButton.Enabled = $windowsBuild -ge 22000
-$tweakMenuCard.Controls.Add($restoreMenuButton)
-
-$restoreMenuButton.Add_Click({
-    $confirmation = [System.Windows.Forms.MessageBox]::Show(
-        'Se va elimina modificarea meniului clasic si se va reporni Explorer. Ferestrele File Explorer deschise se pot inchide. Continui?',
-        'Confirmare - Meniu Windows 11',
-        [System.Windows.Forms.MessageBoxButtons]::YesNo,
-        [System.Windows.Forms.MessageBoxIcon]::Question,
-        [System.Windows.Forms.MessageBoxDefaultButton]::Button2
-    )
-    if ($confirmation -ne [System.Windows.Forms.DialogResult]::Yes) {
-        return
-    }
-
-    $oldMenuButton.Enabled = $false
-    $restoreMenuButton.Enabled = $false
-    try {
-        Show-Status 'Se restaureaza meniul contextual Windows 11...'
-        $changed = Set-Windows11ContextMenu -UseClassicMenu $false
-        if ($changed) {
-            Restart-ExplorerForMenuChange
-            Show-Status 'Meniul contextual Windows 11 este activ. Explorer a repornit.'
-        }
-        else {
-            Show-Status 'Meniul contextual Windows 11 este deja activ.'
-        }
-    }
-    catch {
-        Show-Status 'Restaurarea meniului contextual Windows 11 a esuat.'
-        [System.Windows.Forms.MessageBox]::Show(
-            "Eroare la restaurarea meniului contextual Windows 11:`r`n$($_.Exception.Message)",
-            'Windows Toolkit - Eroare',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        ) | Out-Null
-    }
-    finally {
-        $oldMenuButton.Enabled = $true
-        $restoreMenuButton.Enabled = $true
+        Sync-ContextMenuToggle
     }
 })
 
@@ -2666,22 +2764,6 @@ $restoreMenuButton.Add_Click({
 
 
 # Performance and system controls share the Tweaks tab.
-
-$performanceLabel = New-Object System.Windows.Forms.Label
-$performanceLabel.Text = 'Profiluri de alimentare si comportamentul ecranului.'
-$performanceLabel.Location = New-Object System.Drawing.Point(14, 42)
-$performanceLabel.Size = New-Object System.Drawing.Size(660, 20)
-$performanceLabel.Font = $script:FontBody
-$performanceLabel.ForeColor = $script:Theme.TextPrimary
-$tweakPowerCard.Controls.Add($performanceLabel)
-
-$performanceInfoLabel = New-Object System.Windows.Forms.Label
-$performanceInfoLabel.Text = 'Maximum Performance activeaza planul Ultimate (poate consuma mai multa baterie). Never modifica doar setarile la priza.'
-$performanceInfoLabel.Location = New-Object System.Drawing.Point(14, 64)
-$performanceInfoLabel.Size = New-Object System.Drawing.Size(670, 30)
-$performanceInfoLabel.Font = $script:FontSmall
-$performanceInfoLabel.ForeColor = $script:Theme.TextMuted
-$tweakPowerCard.Controls.Add($performanceInfoLabel)
 
 # ==================================================
 # Backup si utilitare pentru setarile de alimentare
@@ -2707,19 +2789,7 @@ function Get-ActiveSchemeGuid {
 }
 
 function Refresh-PowerSettingsPage {
-    $activeScheme = Get-ActiveSchemeGuid
-    if (-not $activeScheme) {
-        throw 'Nu s-a putut identifica planul de alimentare activ pentru actualizarea setarilor Windows.'
-    }
-
-    & powercfg /setactive $activeScheme | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "Nu s-a putut reactiva planul de alimentare pentru actualizarea setarilor Windows (cod $LASTEXITCODE)."
-    }
-
-    Start-Process `
-        -FilePath 'ms-settings:powersleep' `
-        -ErrorAction Stop
+    Sync-TweaksPowerState
 }
 
 function Get-PowerTimeouts {
@@ -2763,7 +2833,7 @@ function Save-PowerBackup {
         $requiredValues = @(
             'ActiveScheme', 'MonitorAC', 'MonitorDC',
             'StandbyAC', 'StandbyDC', 'DiskAC', 'DiskDC',
-            'HibernateAC', 'HibernateDC'
+            'HibernateAC', 'HibernateDC', 'HibernateEnabled'
         )
         $isComplete = $null -ne $existingBackup
         foreach ($name in $requiredValues) {
@@ -2813,6 +2883,11 @@ function Save-PowerBackup {
         HibernateAC = $timeouts.Hibernate[0]
         HibernateDC = $timeouts.Hibernate[1]
     }
+    $hibernateState = Get-ItemProperty `
+        -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' `
+        -Name 'HibernateEnabled' `
+        -ErrorAction SilentlyContinue
+    $backupValues.HibernateEnabled = if ($null -ne $hibernateState) { [int]$hibernateState.HibernateEnabled } else { 0 }
 
     foreach ($name in $backupValues.Keys) {
         Set-ItemProperty `
@@ -2841,21 +2916,6 @@ function Set-PowerTimeouts {
         & powercfg /change $setting.Name $setting.Value | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "powercfg nu a putut modifica setarea $($setting.Name) (cod $LASTEXITCODE)."
-        }
-    }
-}
-
-function Set-PowerTimeoutsNeverOnAc {
-    $settings = @(
-        'monitor-timeout-ac'
-        'standby-timeout-ac'
-        'hibernate-timeout-ac'
-    )
-
-    foreach ($setting in $settings) {
-        & powercfg /change $setting 0 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "powercfg nu a putut seta $setting la Never (cod $LASTEXITCODE)."
         }
     }
 }
@@ -2933,6 +2993,12 @@ function Restore-PowerBackup {
     }
 
 Restore-PowerTimeoutValues -Backup $props
+
+$hibernateCommand = if ([int]$props.HibernateEnabled -eq 0) { 'off' } else { 'on' }
+& powercfg /hibernate $hibernateCommand | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Nu s-a putut restaura starea hibernarii (cod $LASTEXITCODE)."
+}
 
     if ($props.UltimateGuid -and $props.UltimateGuid -ne $props.ActiveScheme) {
         & powercfg /delete $props.UltimateGuid | Out-Null
@@ -3049,7 +3115,7 @@ if (Test-HasBattery) {
         }
 
         Refresh-PowerSettingsPage
-        Show-Status 'Planul Balanced si setarile recomandate au fost activate. Pagina Power & battery a fost actualizata.'
+        Show-Status 'Planul Balanced si setarile recomandate au fost activate. Rezumatul alimentarii a fost actualizat.'
     }
     catch {
         Show-Status 'Activarea planului Balanced a esuat.'
@@ -3064,37 +3130,6 @@ if (Test-HasBattery) {
 # ==================================================
 # Never turn off while plugged in
 # ==================================================
-
-$pluggedNeverButton = New-ModernButton -Text 'Never (plugged in only)' -Width 210 -Height 34 -Variant 'Secondary'
-$pluggedNeverButton.Location = New-Object System.Drawing.Point(14, 144)
-$tweakPowerCard.Controls.Add($pluggedNeverButton)
-
-$pluggedNeverInfo = New-Object System.Windows.Forms.Label
-$pluggedNeverInfo.Text = 'La priza: ecranul, sleep-ul si hibernarea nu se activeaza automat. Pe baterie nu se schimba nimic.'
-$pluggedNeverInfo.Location = New-Object System.Drawing.Point(458, 144)
-$pluggedNeverInfo.Size = New-Object System.Drawing.Size(220, 42)
-$pluggedNeverInfo.Font = $script:FontSmall
-$pluggedNeverInfo.ForeColor = $script:Theme.TextMuted
-$tweakPowerCard.Controls.Add($pluggedNeverInfo)
-
-$pluggedNeverButton.Add_Click({
-    try {
-        Show-Status 'Se dezactiveaza oprirea automata doar la priza...'
-        Save-PowerBackup
-        Set-PowerTimeoutsNeverOnAc
-        Refresh-PowerSettingsPage
-        Show-Status 'La priza: ecranul, sleep-ul si hibernarea sunt pe Never. Bateria nu a fost modificata; pagina Power & battery a fost actualizata.'
-    }
-    catch {
-        Show-Status 'Setarea Never pentru alimentarea la priza a esuat.'
-        [System.Windows.Forms.MessageBox]::Show(
-            $_.Exception.Message,
-            'Windows Toolkit - Eroare',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        ) | Out-Null
-    }
-})
 
 # ==================================================
 # Restore Initial Settings
@@ -3112,7 +3147,7 @@ $restored = Restore-PowerBackup
 
 if ($restored) {
             Refresh-PowerSettingsPage
-            Show-Status 'Setarile initiale au fost restaurate. Pagina Power & battery a fost actualizata.'
+            Show-Status 'Setarile initiale au fost restaurate. Rezumatul alimentarii a fost actualizat.'
         }
         else {
             [System.Windows.Forms.MessageBox]::Show(
@@ -3137,21 +3172,13 @@ $powerSaverButton = New-ModernButton -Text 'Power Saver' -Width 220 -Height 34 -
 $powerSaverButton.Location = New-Object System.Drawing.Point(458, 102)
 $tweakPowerCard.Controls.Add($powerSaverButton)
 
-$powerSaverInfo = New-Object System.Windows.Forms.Label
-$powerSaverInfo.Text = 'Foloseste Balanced si opriri mai rapide ale ecranului/sleep-ului; economiseste bateria.'
-$powerSaverInfo.Location = New-Object System.Drawing.Point(14, 190)
-$powerSaverInfo.Size = New-Object System.Drawing.Size(670, 34)
-$powerSaverInfo.Font = $script:FontSmall
-$powerSaverInfo.ForeColor = $script:Theme.TextMuted
-$tweakPowerCard.Controls.Add($powerSaverInfo)
-
 $powerSaverButton.Add_Click({
     try {
         Show-Status 'Se aplica profilul Power Saver...'
         Save-PowerBackup
-        & powercfg /setactive SCHEME_BALANCED | Out-Null
+        & powercfg /setactive SCHEME_MAX | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            throw "Nu s-a putut activa planul Balanced pentru Power Saver (cod $LASTEXITCODE)."
+            throw "Nu s-a putut activa planul Power Saver (cod $LASTEXITCODE)."
         }
 
         if (Test-HasBattery) {
@@ -3185,6 +3212,409 @@ $powerSaverButton.Add_Click({
     }
 })
 
+function Get-PowerPlanInfo {
+    $output = (& powercfg.exe /getactivescheme 2>&1) -join ' '
+    if ($LASTEXITCODE -ne 0) {
+        throw "Nu s-a putut citi planul de alimentare activ (cod $LASTEXITCODE)."
+    }
+    $guid = $null
+    $name = 'Necunoscut'
+    if ($output -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') {
+        $guid = $Matches[1]
+    }
+    if ($output -match '\(([^()]*)\)\s*$') {
+        $name = $Matches[1].Trim()
+    }
+    return [PSCustomObject]@{ Guid = $guid; Name = $name; Output = $output }
+}
+
+function Convert-PowerValueToMinutes {
+    param([Parameter(Mandatory = $true)][string]$Value)
+    if ($Value -notmatch '^0x([0-9a-fA-F]{1,8})$') {
+        throw "Valoarea powercfg nu este valida: $Value"
+    }
+    return [int][Math]::Round(([Convert]::ToUInt64($Matches[1], 16) / 60.0), 0)
+}
+
+function Get-HibernationEnabled {
+    $state = Get-ItemProperty `
+        -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' `
+        -Name 'HibernateEnabled' `
+        -ErrorAction SilentlyContinue
+    if ($null -eq $state) { return $false }
+    return ([int]$state.HibernateEnabled -ne 0)
+}
+
+function New-PowerTimeoutSelector {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][int]$X
+    )
+    $caption = New-Object System.Windows.Forms.Label
+    $caption.Text = $Label
+    $caption.Location = New-Object System.Drawing.Point($X, 248)
+    $caption.Size = New-Object System.Drawing.Size(116, 18)
+    $caption.ForeColor = $script:Theme.TextMuted
+    $caption.Font = $script:FontSmall
+    $tweakPowerCard.Controls.Add($caption)
+
+    $combo = New-Object System.Windows.Forms.ComboBox
+    $combo.Location = New-Object System.Drawing.Point($X, 267)
+    $combo.Size = New-Object System.Drawing.Size(116, 28)
+    $combo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $combo.BackColor = $script:Theme.BgSidebar
+    $combo.ForeColor = $script:Theme.TextPrimary
+    $combo.Font = $script:FontSmall
+    $combo.DisplayMember = 'Label'
+    foreach ($option in @(
+        [PSCustomObject]@{ Label = '1 min'; Minutes = 1 },
+        [PSCustomObject]@{ Label = '5 min'; Minutes = 5 },
+        [PSCustomObject]@{ Label = '10 min'; Minutes = 10 },
+        [PSCustomObject]@{ Label = '15 min'; Minutes = 15 },
+        [PSCustomObject]@{ Label = '30 min'; Minutes = 30 },
+        [PSCustomObject]@{ Label = '60 min'; Minutes = 60 },
+        [PSCustomObject]@{ Label = 'Niciodata'; Minutes = 0 }
+    )) {
+        [void]$combo.Items.Add($option)
+    }
+    $tweakPowerCard.Controls.Add($combo)
+    return [PSCustomObject]@{ Label = $caption; Combo = $combo }
+}
+
+$maxButton.Text = 'Maximum Performance'
+$balancedButton.Text = 'Recommended (Balanced)'
+$powerSaverButton.Text = 'Power Saver'
+$restorePowerButton.Text = 'Restore Initial Settings'
+$restorePowerButton.Location = New-Object System.Drawing.Point(14, 316)
+$restorePowerButton.Size = New-Object System.Drawing.Size(190, 30)
+
+$script:powerPlanSummaryLabel = New-Object System.Windows.Forms.Label
+$script:powerPlanSummaryLabel.Location = New-Object System.Drawing.Point(14, 42)
+$script:powerPlanSummaryLabel.Size = New-Object System.Drawing.Size(660, 34)
+$script:powerPlanSummaryLabel.ForeColor = $script:Theme.TextPrimary
+$script:powerPlanSummaryLabel.Font = $script:FontSmall
+$script:powerPlanSummaryLabel.AutoEllipsis = $true
+$tweakPowerCard.Controls.Add($script:powerPlanSummaryLabel)
+
+$profileLabel = New-Object System.Windows.Forms.Label
+$profileLabel.Text = 'Profil de alimentare'
+$profileLabel.Location = New-Object System.Drawing.Point(14, 82)
+$profileLabel.Size = New-Object System.Drawing.Size(300, 18)
+$profileLabel.ForeColor = $script:Theme.TextMuted
+$profileLabel.Font = $script:FontSmall
+$tweakPowerCard.Controls.Add($profileLabel)
+$maxButton.Location = New-Object System.Drawing.Point(14, 101)
+$maxButton.Size = New-Object System.Drawing.Size(210, 34)
+$balancedButton.Location = New-Object System.Drawing.Point(237, 101)
+$balancedButton.Size = New-Object System.Drawing.Size(210, 34)
+$powerSaverButton.Location = New-Object System.Drawing.Point(460, 101)
+$powerSaverButton.Size = New-Object System.Drawing.Size(210, 34)
+
+$script:neverAcToggle = New-ToggleSwitch
+$script:neverAcToggle.Location = New-Object System.Drawing.Point(16, 148)
+$tweakPowerCard.Controls.Add($script:neverAcToggle)
+$neverAcTitle = New-Object System.Windows.Forms.Label
+$neverAcTitle.Text = 'Niciodata Sleep / Ecran oprit la priza (AC)'
+$neverAcTitle.Location = New-Object System.Drawing.Point(116, 145)
+$neverAcTitle.Size = New-Object System.Drawing.Size(570, 20)
+$neverAcTitle.ForeColor = $script:Theme.TextPrimary
+$tweakPowerCard.Controls.Add($neverAcTitle)
+$neverAcDescription = New-Object System.Windows.Forms.Label
+$neverAcDescription.Text = 'ON seteaza Ecran si Sleep la 0; OFF restaureaza backup-ul sau valorile Balanced.'
+$neverAcDescription.Location = New-Object System.Drawing.Point(116, 164)
+$neverAcDescription.Size = New-Object System.Drawing.Size(580, 18)
+$neverAcDescription.ForeColor = $script:Theme.TextMuted
+$neverAcDescription.Font = $script:FontSmall
+$tweakPowerCard.Controls.Add($neverAcDescription)
+
+$script:hibernateToggle = New-ToggleSwitch
+$script:hibernateToggle.Location = New-Object System.Drawing.Point(16, 190)
+$tweakPowerCard.Controls.Add($script:hibernateToggle)
+$hibernateTitle = New-Object System.Windows.Forms.Label
+$hibernateTitle.Text = 'Hibernare activata'
+$hibernateTitle.Location = New-Object System.Drawing.Point(116, 187)
+$hibernateTitle.Size = New-Object System.Drawing.Size(570, 20)
+$hibernateTitle.ForeColor = $script:Theme.TextPrimary
+$tweakPowerCard.Controls.Add($hibernateTitle)
+$hibernateDescription = New-Object System.Windows.Forms.Label
+$hibernateDescription.Text = 'Starea este citita din registru si verificata dupa powercfg /hibernate.'
+$hibernateDescription.Location = New-Object System.Drawing.Point(116, 206)
+$hibernateDescription.Size = New-Object System.Drawing.Size(580, 18)
+$hibernateDescription.ForeColor = $script:Theme.TextMuted
+$hibernateDescription.Font = $script:FontSmall
+$tweakPowerCard.Controls.Add($hibernateDescription)
+
+$fineTuneLabel = New-Object System.Windows.Forms.Label
+$fineTuneLabel.Text = 'Reglaj fin pentru oprirea ecranului si Sleep'
+$fineTuneLabel.Location = New-Object System.Drawing.Point(14, 229)
+$fineTuneLabel.Size = New-Object System.Drawing.Size(480, 18)
+$fineTuneLabel.ForeColor = $script:Theme.TextMuted
+$fineTuneLabel.Font = $script:FontSmall
+$tweakPowerCard.Controls.Add($fineTuneLabel)
+$script:monitorAcSelector = New-PowerTimeoutSelector -Label 'Ecran (AC)' -X 14
+$script:sleepAcSelector = New-PowerTimeoutSelector -Label 'Sleep (AC)' -X 143
+$script:monitorDcSelector = New-PowerTimeoutSelector -Label 'Ecran (DC)' -X 272
+$script:sleepDcSelector = New-PowerTimeoutSelector -Label 'Sleep (DC)' -X 401
+$script:applyTimeoutsButton = New-ModernButton -Text 'Aplica' -Width 100 -Height 30 -Variant 'Primary'
+$script:applyTimeoutsButton.Location = New-Object System.Drawing.Point(540, 265)
+$tweakPowerCard.Controls.Add($script:applyTimeoutsButton)
+
+$openPowerSettingsButton = New-ModernButton -Text 'Deschide setari alimentare Windows' -Width 260 -Height 30 -Variant 'Secondary'
+$openPowerSettingsButton.Location = New-Object System.Drawing.Point(220, 316)
+$openPowerSettingsButton.Add_Click({
+    Start-Process -FilePath 'ms-settings:powersleep' -ErrorAction Stop
+})
+$tweakPowerCard.Controls.Add($openPowerSettingsButton)
+
+function Set-PowerSelectorValue {
+    param(
+        [Parameter(Mandatory = $true)][System.Windows.Forms.ComboBox]$Combo,
+        [Parameter(Mandatory = $true)][int]$Minutes
+    )
+    for ($index = $Combo.Items.Count - 1; $index -ge 0; $index--) {
+        if ($Combo.Items[$index].Label -like 'Curent (*') {
+            $Combo.Items.RemoveAt($index)
+        }
+    }
+    $selected = $null
+    foreach ($option in $Combo.Items) {
+        if ([int]$option.Minutes -eq $Minutes) {
+            $selected = $option
+            break
+        }
+    }
+    if ($null -eq $selected) {
+        $selected = [PSCustomObject]@{ Label = "Curent ($Minutes min)"; Minutes = $Minutes }
+        [void]$Combo.Items.Add($selected)
+    }
+    $Combo.SelectedItem = $selected
+}
+
+function Sync-TweaksPowerState {
+    param([switch]$SkipBatteryDetection)
+    if ($null -eq $script:powerPlanSummaryLabel) { return }
+    try {
+        if (-not $SkipBatteryDetection) {
+            $script:hasBattery = Test-HasBattery
+        }
+        elseif ($null -eq $script:hasBattery) {
+            $script:hasBattery = $false
+        }
+        $timeouts = Get-PowerTimeouts
+        $plan = Get-PowerPlanInfo
+        $monitorAc = Convert-PowerValueToMinutes -Value $timeouts.Monitor[0]
+        $monitorDc = Convert-PowerValueToMinutes -Value $timeouts.Monitor[1]
+        $sleepAc = Convert-PowerValueToMinutes -Value $timeouts.Standby[0]
+        $sleepDc = Convert-PowerValueToMinutes -Value $timeouts.Standby[1]
+        $screenSummary = if ($monitorAc -eq 0) { 'Niciodata' } else { "$monitorAc min" }
+        $sleepSummary = if ($sleepAc -eq 0) { 'Niciodata' } else { "$sleepAc min" }
+        $dcScreenSummary = ''
+        $dcSleepSummary = ''
+        if ($script:hasBattery) {
+            $dcScreenSummary = if ($monitorDc -eq 0) { 'Niciodata' } else { "$monitorDc min" }
+            $dcSleepSummary = if ($sleepDc -eq 0) { 'Niciodata' } else { "$sleepDc min" }
+            $summary = "Plan activ: $($plan.Name) | Ecran: $screenSummary (AC) / $dcScreenSummary (DC) | Sleep: $sleepSummary (AC) / $dcSleepSummary (DC)"
+        }
+        else {
+            $summary = "Plan activ: $($plan.Name) | Ecran: $screenSummary (AC) | Sleep: $sleepSummary (AC)"
+        }
+        $script:powerPlanSummaryLabel.Text = $summary
+
+        $script:isSyncingTweaksUi = $true
+        try {
+            $script:neverAcToggle.Checked = ($monitorAc -eq 0 -and $sleepAc -eq 0)
+            $script:hibernateToggle.Checked = Get-HibernationEnabled
+            Set-PowerSelectorValue -Combo $script:monitorAcSelector.Combo -Minutes $monitorAc
+            Set-PowerSelectorValue -Combo $script:sleepAcSelector.Combo -Minutes $sleepAc
+            Set-PowerSelectorValue -Combo $script:monitorDcSelector.Combo -Minutes $monitorDc
+            Set-PowerSelectorValue -Combo $script:sleepDcSelector.Combo -Minutes $sleepDc
+        }
+        finally {
+            $script:isSyncingTweaksUi = $false
+        }
+
+        $script:monitorDcSelector.Label.Visible = $script:hasBattery
+        $script:monitorDcSelector.Combo.Visible = $script:hasBattery
+        $script:sleepDcSelector.Label.Visible = $script:hasBattery
+        $script:sleepDcSelector.Combo.Visible = $script:hasBattery
+        $script:restorePowerButton.Enabled = Test-Path -LiteralPath $powerBackupPath
+
+        $guid = [string]$plan.Guid
+        $ultimateGuid = ''
+        if (Test-Path -LiteralPath $powerBackupPath) {
+            $ultimateGuid = [string](Get-ItemProperty -LiteralPath $powerBackupPath -Name UltimateGuid -ErrorAction SilentlyContinue).UltimateGuid
+        }
+        $activeButton = if ($guid -eq 'a1841308-3541-4fab-bc81-f71556f20b4a') {
+            $powerSaverButton
+        }
+        elseif ($guid -eq '381b4222-f694-41f0-9685-ff5bb260df2e') {
+            $balancedButton
+        }
+        elseif (($ultimateGuid -and $guid -eq $ultimateGuid) -or $guid -eq '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c') {
+            $maxButton
+        }
+        else {
+            $null
+        }
+        foreach ($button in @($maxButton, $balancedButton, $powerSaverButton)) {
+            $selected = [object]::ReferenceEquals($button, $activeButton)
+            $button.BackColor = if ($selected) { $script:Theme.Accent } else { $script:Theme.Secondary }
+            $button.ForeColor = $script:Theme.TextPrimary
+        }
+    }
+    catch {
+        $script:powerPlanSummaryLabel.Text = 'Starea alimentarii nu a putut fi citita.'
+        Show-Status "Nu s-a putut citi starea alimentarii: $($_.Exception.Message)"
+    }
+}
+
+function Sync-TweaksState {
+    Sync-TweaksThemeState
+    Sync-ContextMenuToggle
+    if ($script:currentPageKey -eq 'Tweaks') {
+        Sync-TweaksPowerState
+    }
+}
+
+$script:neverAcToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    try {
+        if ($script:neverAcToggle.Checked) {
+            Save-PowerBackup
+        }
+        $current = Get-PowerTimeouts
+        $monitorAc = Convert-PowerValueToMinutes -Value $current.Monitor[0]
+        $monitorDc = Convert-PowerValueToMinutes -Value $current.Monitor[1]
+        $sleepAc = Convert-PowerValueToMinutes -Value $current.Standby[0]
+        $sleepDc = Convert-PowerValueToMinutes -Value $current.Standby[1]
+        $diskAc = Convert-PowerValueToMinutes -Value $current.Disk[0]
+        $diskDc = Convert-PowerValueToMinutes -Value $current.Disk[1]
+        $hibernateAc = Convert-PowerValueToMinutes -Value $current.Hibernate[0]
+        $hibernateDc = Convert-PowerValueToMinutes -Value $current.Hibernate[1]
+        if ($script:neverAcToggle.Checked) {
+            $monitorAc = 0
+            $sleepAc = 0
+        }
+        else {
+            $backup = Get-ItemProperty -LiteralPath $powerBackupPath -ErrorAction SilentlyContinue
+            if ($backup -and $backup.MonitorAC -and $backup.StandbyAC) {
+                $monitorAc = Convert-PowerValueToMinutes -Value ([string]$backup.MonitorAC)
+                $sleepAc = Convert-PowerValueToMinutes -Value ([string]$backup.StandbyAC)
+            }
+            else {
+                $monitorAc = 10
+                $sleepAc = 30
+            }
+        }
+        Set-PowerTimeouts -Minutes @{
+            Monitor = @($monitorAc, $monitorDc)
+            Standby = @($sleepAc, $sleepDc)
+            Disk = @($diskAc, $diskDc)
+            Hibernate = @($hibernateAc, $hibernateDc)
+        }
+        Sync-TweaksPowerState
+    }
+    catch {
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Windows Toolkit - Alimentare') | Out-Null
+        Sync-TweaksPowerState
+    }
+})
+
+$script:hibernateToggle.Add_CheckedChanged({
+    if ($script:isSyncingTweaksUi) { return }
+    try {
+        Save-PowerBackup
+        $desiredState = if ($script:hibernateToggle.Checked) { 'on' } else { 'off' }
+        & powercfg.exe /hibernate $desiredState | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "powercfg /hibernate $desiredState a esuat (cod $LASTEXITCODE)."
+        }
+        if ((Get-HibernationEnabled) -ne $script:hibernateToggle.Checked) {
+            throw 'Windows nu a confirmat schimbarea starii hibernarii.'
+        }
+        Sync-TweaksPowerState
+    }
+    catch {
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Windows Toolkit - Hibernare') | Out-Null
+        Sync-TweaksPowerState
+    }
+})
+
+$script:applyTimeoutsButton.Add_Click({
+    try {
+        Save-PowerBackup
+        $current = Get-PowerTimeouts
+        $minutes = @{
+            Monitor = @([int]$script:monitorAcSelector.Combo.SelectedItem.Minutes, (Convert-PowerValueToMinutes -Value $current.Monitor[1]))
+            Standby = @([int]$script:sleepAcSelector.Combo.SelectedItem.Minutes, (Convert-PowerValueToMinutes -Value $current.Standby[1]))
+            Disk = @((Convert-PowerValueToMinutes -Value $current.Disk[0]), (Convert-PowerValueToMinutes -Value $current.Disk[1]))
+            Hibernate = @((Convert-PowerValueToMinutes -Value $current.Hibernate[0]), (Convert-PowerValueToMinutes -Value $current.Hibernate[1]))
+        }
+        if ($script:hasBattery) {
+            $minutes.Monitor[1] = [int]$script:monitorDcSelector.Combo.SelectedItem.Minutes
+            $minutes.Standby[1] = [int]$script:sleepDcSelector.Combo.SelectedItem.Minutes
+        }
+        Set-PowerTimeouts -Minutes $minutes
+        Show-Status 'Setarile de alimentare au fost aplicate.'
+        Sync-TweaksPowerState
+    }
+    catch {
+        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Windows Toolkit - Alimentare') | Out-Null
+    }
+})
+
+function Set-TweaksCardLayout {
+    if ($null -eq $tabPerformance) { return }
+    $availableWidth = [Math]::Max(360, $tabPerformance.ClientSize.Width - 40)
+    $tweakPowerCard.Location = New-Object System.Drawing.Point(20, 15)
+    $tweakPowerCard.Size = New-Object System.Drawing.Size($availableWidth, 360)
+    $tweakThemeCard.Location = New-Object System.Drawing.Point(20, 385)
+    $tweakThemeCard.Size = New-Object System.Drawing.Size($availableWidth, 310)
+    $tweakMenuCard.Location = New-Object System.Drawing.Point(20, 705)
+    $tweakMenuCard.Size = New-Object System.Drawing.Size($availableWidth, 120)
+
+    $summaryWidth = $availableWidth - 42
+    $script:powerPlanSummaryLabel.Width = $summaryWidth
+    $segmentWidth = [Math]::Max(100, [int][Math]::Floor(($availableWidth - 58) / 3))
+    $maxButton.Width = $segmentWidth
+    $balancedButton.Width = $segmentWidth
+    $powerSaverButton.Width = $segmentWidth
+    $maxButton.Left = 14
+    $balancedButton.Left = 28 + $segmentWidth
+    $powerSaverButton.Left = 42 + (2 * $segmentWidth)
+    $neverAcDescription.Width = $availableWidth - 140
+    $hibernateDescription.Width = $availableWidth - 140
+    $selectorWidth = [Math]::Max(72, [int][Math]::Floor(($availableWidth - 190) / 4))
+    $selectors = @($script:monitorAcSelector, $script:sleepAcSelector, $script:monitorDcSelector, $script:sleepDcSelector)
+    for ($index = 0; $index -lt $selectors.Count; $index++) {
+        $x = 14 + ($index * ($selectorWidth + 8))
+        $selectors[$index].Label.Left = $x
+        $selectors[$index].Label.Width = $selectorWidth
+        $selectors[$index].Combo.Left = $x
+        $selectors[$index].Combo.Width = $selectorWidth
+    }
+    $script:applyTimeoutsButton.Left = $availableWidth - $script:applyTimeoutsButton.Width - 14
+    $openPowerSettingsButton.Left = $availableWidth - $openPowerSettingsButton.Width - 14
+    $restorePowerButton.Left = 14
+
+    $tweakThemeCard.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | ForEach-Object {
+        if ($_.Width -gt 150) { $_.Width = $availableWidth - $_.Left - 24 }
+    }
+    $themeRefreshButton.Left = $availableWidth - $themeRefreshButton.Width - 14
+    $script:themeStateLabel.Width = $availableWidth - $themeRefreshButton.Width - 40
+    $script:themeMasterStateLabel.Left = $availableWidth - $script:themeMasterStateLabel.Width - 18
+    $script:contextMenuStateLabel.Width = $availableWidth - $script:contextMenuStateLabel.Left - 20
+}
+$tabPerformance.Add_Resize({ Set-TweaksCardLayout })
+Set-TweaksCardLayout
+
+$form.Add_Shown({
+    Set-TweaksCardLayout
+    Sync-TweaksThemeState
+    Sync-ContextMenuToggle
+    Sync-TweaksPowerState -SkipBatteryDetection
+})
+
 # ==================================================
 # 3. Service
 # ==================================================
@@ -3198,7 +3628,7 @@ $serviceDiagnosticCard = New-CardPanel -Title 'Verificari si reparare' -X 20 -Y 
 $tabService.Controls.Add($serviceDiagnosticCard)
 
 $serviceInfoLabel = New-Object System.Windows.Forms.Label
-$serviceInfoLabel.Text = 'Comenzile de scanare se deschid intr-o fereastra separata; procesele care modifica Windows cer confirmare.'
+$serviceInfoLabel.Text = 'Comenzile ruleaza in fundal; urmareste progresul si rezultatul in jurnalul integrat.'
 $serviceInfoLabel.Location = New-Object System.Drawing.Point(14, 42)
 $serviceInfoLabel.Size = New-Object System.Drawing.Size(670, 34)
 $serviceInfoLabel.Font = $script:FontSmall
@@ -3217,6 +3647,16 @@ function Start-ServiceCheck {
         [string]$Confirmation
     )
 
+    if ($script:servicePowerShell) {
+        [System.Windows.Forms.MessageBox]::Show(
+            'Asteapta terminarea operatiunii active din Service inainte de a porni alta.',
+            'Windows Toolkit',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Information
+        ) | Out-Null
+        return
+    }
+
     $confirmationResult = [System.Windows.Forms.MessageBox]::Show(
         $Confirmation,
         "Windows Toolkit - $Title",
@@ -3229,41 +3669,62 @@ function Start-ServiceCheck {
     }
 
     try {
-        $consoleScript = @"
-`$ErrorActionPreference = 'Stop'
-`$Host.UI.RawUI.WindowTitle = 'Windows Toolkit - $Title'
-Write-Host 'Windows Toolkit - $Title' -ForegroundColor Cyan
-Write-Host 'La final, apasa Enter pentru a inchide aceasta fereastra.'
-Write-Host ''
+        $script:serviceAsyncTitle = $Title
+        Show-ServiceLogWindow -Title $Title
+        $script:serviceLogTextBox.Clear()
+        $script:serviceLogTextBox.AppendText("Pornire: $Title`r`n`r`n")
+        $script:serviceLogStatusLabel.Text = 'Se executa in fundal...'
+        Set-ProgressValue -Percent 0 -Label "$Title - in executie"
+
+        $runner = @'
+param([string]$ServiceCommand)
+$ErrorActionPreference = 'Stop'
 try {
-$CommandScript
+    Invoke-Expression $ServiceCommand *>&1
 }
 catch {
-    Write-Host ("`r`nOperatiunea a esuat: " + `$_.Exception.Message) -ForegroundColor Red
+    Write-Error $_
+    throw
 }
-Write-Host ''
-Read-Host 'Gata'
-"@
-        $encodedCommand = [Convert]::ToBase64String(
-            [Text.Encoding]::Unicode.GetBytes($consoleScript)
-        )
-        $arguments = @(
-            '-NoProfile'
-            '-ExecutionPolicy'
-            'Bypass'
-            '-EncodedCommand'
-            $encodedCommand
-        )
+'@
+        $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $runspace.ApartmentState = [System.Threading.ApartmentState]::STA
+        $runspace.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
+        $runspace.Open()
 
-        $startParameters = @{
-            FilePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-            ArgumentList = $arguments
-            ErrorAction = 'Stop'
-        }
-        Start-Process @startParameters | Out-Null
-        Show-Status "$Title a fost pornit intr-o fereastra separata."
+        $powerShell = [System.Management.Automation.PowerShell]::Create()
+        $powerShell.Runspace = $runspace
+        $null = $powerShell.AddScript($runner).AddArgument($CommandScript)
+        $input = New-Object 'System.Management.Automation.PSDataCollection[System.Management.Automation.PSObject]'
+        $input.Complete()
+        $output = New-Object 'System.Management.Automation.PSDataCollection[System.Management.Automation.PSObject]'
+        $script:servicePowerShell = $powerShell
+        $script:serviceRunspace = $runspace
+        $script:serviceInput = $input
+        $script:serviceOutput = $output
+        $script:serviceOutputIndex = 0
+        $script:serviceAsyncHandle = $powerShell.BeginInvoke($input, $output)
+        $script:serviceLogTimer.Start()
+        Show-Status "$Title ruleaza in fundal."
     }
     catch {
+        if ($script:servicePowerShell) {
+            $script:servicePowerShell.Dispose()
+            $script:servicePowerShell = $null
+        }
+        if ($script:serviceRunspace) {
+            $script:serviceRunspace.Dispose()
+            $script:serviceRunspace = $null
+        }
+        if ($script:serviceInput) {
+            $script:serviceInput.Dispose()
+            $script:serviceInput = $null
+        }
+        if ($script:serviceOutput) {
+            $script:serviceOutput.Dispose()
+            $script:serviceOutput = $null
+        }
+        Set-ProgressValue -Percent 0 -Label "$Title - eroare la pornire"
         Show-Status "Nu s-a putut porni $Title."
         [System.Windows.Forms.MessageBox]::Show(
             $_.Exception.Message,
@@ -3272,6 +3733,118 @@ Read-Host 'Gata'
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
     }
+}
+
+function Show-ServiceLogWindow {
+    param([Parameter(Mandatory = $true)][string]$Title)
+
+    if ($null -eq $script:serviceLogForm -or $script:serviceLogForm.IsDisposed) {
+        $script:serviceLogForm = New-Object System.Windows.Forms.Form
+        $script:serviceLogForm.Text = "Windows Toolkit - Jurnal: $Title"
+        $script:serviceLogForm.Size = New-Object System.Drawing.Size(820, 520)
+        $script:serviceLogForm.MinimumSize = New-Object System.Drawing.Size(620, 360)
+        $script:serviceLogForm.StartPosition = 'CenterParent'
+        $script:serviceLogForm.BackColor = $script:Theme.BgMain
+        $script:serviceLogForm.ForeColor = $script:Theme.TextPrimary
+        $script:serviceLogForm.Font = $script:FontBody
+
+        $script:serviceLogStatusLabel = New-Object System.Windows.Forms.Label
+        $script:serviceLogStatusLabel.Location = New-Object System.Drawing.Point(16, 14)
+        $script:serviceLogStatusLabel.Size = New-Object System.Drawing.Size(600, 24)
+        $script:serviceLogStatusLabel.ForeColor = $script:Theme.TextMuted
+        $script:serviceLogForm.Controls.Add($script:serviceLogStatusLabel)
+
+        $script:serviceLogTextBox = New-Object System.Windows.Forms.TextBox
+        $script:serviceLogTextBox.Location = New-Object System.Drawing.Point(16, 44)
+        $script:serviceLogTextBox.Size = New-Object System.Drawing.Size(772, 390)
+        $script:serviceLogTextBox.Anchor = 'Top,Bottom,Left,Right'
+        $script:serviceLogTextBox.Multiline = $true
+        $script:serviceLogTextBox.ReadOnly = $true
+        $script:serviceLogTextBox.ScrollBars = 'Both'
+        $script:serviceLogTextBox.WordWrap = $false
+        $script:serviceLogTextBox.BackColor = $script:Theme.BgSidebar
+        $script:serviceLogTextBox.ForeColor = $script:Theme.TextPrimary
+        $script:serviceLogTextBox.Font = New-Object System.Drawing.Font('Consolas', 9)
+        $script:serviceLogForm.Controls.Add($script:serviceLogTextBox)
+
+        $copyButton = New-ModernButton -Text 'Copiaza jurnalul' -Width 140 -Height 34 -Variant 'Secondary'
+        $copyButton.Location = New-Object System.Drawing.Point(16, 448)
+        $copyButton.Anchor = 'Bottom,Left'
+        $copyButton.Add_Click({
+            [System.Windows.Forms.Clipboard]::SetText($script:serviceLogTextBox.Text)
+            Show-Status 'Jurnalul a fost copiat.'
+        })
+        $script:serviceLogForm.Controls.Add($copyButton)
+
+        $closeButton = New-ModernButton -Text 'Inchide' -Width 100 -Height 34 -Variant 'Secondary'
+        $closeButton.Location = New-Object System.Drawing.Point(688, 448)
+        $closeButton.Anchor = 'Bottom,Right'
+        $closeButton.Add_Click({ $script:serviceLogForm.Hide() })
+        $script:serviceLogForm.Controls.Add($closeButton)
+
+        $script:serviceLogTimer = New-Object System.Windows.Forms.Timer
+        $script:serviceLogTimer.Interval = 150
+        $script:serviceLogTimer.Add_Tick({
+            if ($null -eq $script:servicePowerShell) { return }
+            while ($script:serviceOutputIndex -lt $script:serviceOutput.Count) {
+                $entry = $script:serviceOutput[$script:serviceOutputIndex]
+                $script:serviceOutputIndex++
+                $script:serviceLogTextBox.AppendText(([string]$entry) + [Environment]::NewLine)
+                $script:serviceLogTextBox.SelectionStart = $script:serviceLogTextBox.TextLength
+                $script:serviceLogTextBox.ScrollToCaret()
+                Set-ProgressValue -Percent 50 -Label "$($script:serviceAsyncTitle) - in curs"
+            }
+
+            if ($script:serviceAsyncHandle.IsCompleted) {
+                try {
+                    $null = $script:servicePowerShell.EndInvoke($script:serviceAsyncHandle)
+                    while ($script:serviceOutputIndex -lt $script:serviceOutput.Count) {
+                        $entry = $script:serviceOutput[$script:serviceOutputIndex]
+                        $script:serviceOutputIndex++
+                        $script:serviceLogTextBox.AppendText(([string]$entry) + [Environment]::NewLine)
+                    }
+                    if ($script:servicePowerShell.Streams.Error.Count -gt 0) {
+                        foreach ($errorRecord in $script:servicePowerShell.Streams.Error) {
+                            $script:serviceLogTextBox.AppendText(('EROARE: {0}' -f $errorRecord) + [Environment]::NewLine)
+                        }
+                        $script:serviceLogStatusLabel.Text = 'Operatiunea s-a incheiat cu erori.'
+                        Show-Status 'Operatiunea Service s-a incheiat cu erori; verifica jurnalul.'
+                        Set-ProgressValue -Percent 100 -Label 'Operatiune incheiata cu erori'
+                    }
+                    else {
+                        $script:serviceLogStatusLabel.Text = 'Operatiunea s-a incheiat.'
+                        Show-Status 'Operatiunea Service s-a incheiat.'
+                        Set-ProgressValue -Percent 100 -Label 'Operatiune incheiata - 100%'
+                    }
+                }
+                catch {
+                    $script:serviceLogTextBox.AppendText(('EROARE: {0}' -f $_.Exception.Message) + [Environment]::NewLine)
+                    $script:serviceLogStatusLabel.Text = 'Operatiunea s-a incheiat cu erori.'
+                    Set-ProgressValue -Percent 100 -Label 'Operatiune Service esuata'
+                    Show-Status 'Operatiunea Service a esuat; verifica jurnalul.'
+                }
+                finally {
+                    $script:serviceLogTimer.Stop()
+                    $script:servicePowerShell.Dispose()
+                    $script:servicePowerShell = $null
+                    $script:serviceRunspace.Dispose()
+                    $script:serviceRunspace = $null
+                    $script:serviceInput.Dispose()
+                    $script:serviceInput = $null
+                    $script:serviceOutput.Dispose()
+                    $script:serviceOutput = $null
+                    $script:serviceLogTextBox.SelectionStart = $script:serviceLogTextBox.TextLength
+                    $script:serviceLogTextBox.ScrollToCaret()
+                }
+            }
+        })
+    }
+
+    $script:serviceLogForm.Text = "Windows Toolkit - Jurnal: $Title"
+    if (-not $script:serviceLogForm.Visible) {
+        $script:serviceLogForm.Show($form)
+    }
+    $script:serviceLogForm.BringToFront()
 }
 
 $dismButton = New-ModernButton -Text 'Reparare Windows (DISM)' -Width 320 -Height 34 -Variant 'Secondary'
@@ -3367,18 +3940,22 @@ function Start-ServiceUtility {
         [Parameter(Mandatory = $true)]
         [string]$Confirmation,
 
-        [string[]]$ArgumentList = @()
+        [string[]]$ArgumentList = @(),
+
+        [switch]$RequiresConfirmation
     )
 
-    $confirmationResult = [System.Windows.Forms.MessageBox]::Show(
-        $Confirmation,
-        "Windows Toolkit - $Title",
-        [System.Windows.Forms.MessageBoxButtons]::YesNo,
-        [System.Windows.Forms.MessageBoxIcon]::Question,
-        [System.Windows.Forms.MessageBoxDefaultButton]::Button2
-    )
-    if ($confirmationResult -ne [System.Windows.Forms.DialogResult]::Yes) {
-        return
+    if ($RequiresConfirmation) {
+        $confirmationResult = [System.Windows.Forms.MessageBox]::Show(
+            $Confirmation,
+            "Windows Toolkit - $Title",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Question,
+            [System.Windows.Forms.MessageBoxDefaultButton]::Button2
+        )
+        if ($confirmationResult -ne [System.Windows.Forms.DialogResult]::Yes) {
+            return
+        }
     }
 
     try {
@@ -3389,6 +3966,7 @@ function Start-ServiceUtility {
         if ($ArgumentList.Count -gt 0) {
             $startParameters.ArgumentList = $ArgumentList
         }
+        $startParameters.WindowStyle = 'Normal'
         Start-Process @startParameters | Out-Null
         Show-Status "$Title a fost pornit."
     }
@@ -3530,7 +4108,7 @@ $serviceActionGroups = @(
     [PSCustomObject]@{
         Title = 'Retea si Internet'
         Actions = @(
-            [PSCustomObject]@{ Name = 'Resetare retea & DNS'; Title = 'Resetare retea & DNS'; CommandScript = $networkResetScript; Confirmation = 'Se vor reseta cache-ul DNS, Winsock si configuratia TCP/IP. Conexiunile VPN si unele configurari de retea pot necesita refacere; este recomandata repornirea Windows. Continui?' }
+            [PSCustomObject]@{ Name = 'Resetare retea && DNS'; Title = 'Resetare retea & DNS'; CommandScript = $networkResetScript; Confirmation = 'Se vor reseta cache-ul DNS, Winsock si configuratia TCP/IP. Conexiunile VPN si unele configurari de retea pot necesita refacere; este recomandata repornirea Windows. Continui?' }
             [PSCustomObject]@{ Name = 'Profiluri Wi-Fi (fara parole)'; Title = 'Profiluri Wi-Fi salvate'; CommandScript = $wifiProfilesScript; Confirmation = 'Se va afisa lista profilurilor Wi-Fi salvate pe acest PC, fara parole. Continui?' }
         )
     }
@@ -3553,11 +4131,11 @@ $serviceActionGroups = @(
         Title = 'Mentenanta rapida'
         Actions = @(
             [PSCustomObject]@{ Name = 'Creare punct restaurare'; Title = 'Punct de restaurare'; CommandScript = $restorePointScript; Confirmation = 'Se va incerca crearea punctului de restaurare „Toolkit Backup”. Este necesar ca System Protection sa fie activata; Windows poate limita crearea la un punct la 24 de ore. Continui?' }
-            [PSCustomObject]@{ Name = 'Testare memorie la restart'; Title = 'Windows Memory Diagnostic'; LaunchPath = 'mdsched.exe'; Confirmation = 'Windows Memory Diagnostic va oferi optiuni pentru testarea memoriei la urmatoarea repornire. Salveaza-ti lucrul inainte. Continui?' }
+            [PSCustomObject]@{ Name = 'Testare memorie la restart'; Title = 'Windows Memory Diagnostic'; LaunchPath = 'mdsched.exe'; RequiresConfirmation = $true; Confirmation = 'Windows Memory Diagnostic va oferi optiuni pentru testarea memoriei la urmatoarea repornire. Salveaza-ti lucrul inainte. Continui?' }
             [PSCustomObject]@{ Name = 'Device Manager'; Title = 'Device Manager'; LaunchPath = 'devmgmt.msc'; Confirmation = 'Se va deschide Device Manager. Continui?' }
             [PSCustomObject]@{ Name = 'Disk Management'; Title = 'Disk Management'; LaunchPath = 'diskmgmt.msc'; Confirmation = 'Se va deschide Disk Management. Nu modifica partitii sau volume daca nu esti sigur de efecte. Continui?' }
             [PSCustomObject]@{ Name = 'Event Viewer'; Title = 'Event Viewer'; LaunchPath = 'eventvwr.msc'; Confirmation = 'Se va deschide Event Viewer. Continui?' }
-            [PSCustomObject]@{ Name = 'Curatare Disk (C:)'; Title = 'Curatare Disk'; LaunchPath = 'cleanmgr.exe'; LaunchArguments = @('/d', 'C:'); Confirmation = 'Se va deschide Disk Cleanup pentru unitatea C:. Verifica optiunile inainte de stergere. Continui?' }
+            [PSCustomObject]@{ Name = 'Curatare Disk (C:)'; Title = 'Curatare Disk'; LaunchPath = 'cleanmgr.exe'; LaunchArguments = @('/d', 'C:'); RequiresConfirmation = $true; Confirmation = 'Se va deschide Disk Cleanup pentru unitatea C:. Verifica optiunile inainte de stergere. Continui?' }
         )
     }
 )
@@ -3600,7 +4178,8 @@ foreach ($groupDefinition in $serviceActionGroups) {
                     -Title $selectedAction.Title `
                     -FilePath $selectedAction.LaunchPath `
                     -Confirmation $selectedAction.Confirmation `
-                    -ArgumentList $launchArguments
+                    -ArgumentList $launchArguments `
+                    -RequiresConfirmation:($selectedAction.RequiresConfirmation -eq $true)
             }
         }.GetNewClosure())
     }
@@ -5147,7 +5726,7 @@ function Invoke-MasActivation {
             throw 'Fisierul MAS nu a fost creat in folderul temporar.'
         }
 
-        Show-Status "Ruleaza $Method in consola PowerShell curenta..."
+        Show-Status "Ruleaza $Method intr-o fereastra Command Prompt dedicata..."
         $script:statusLabel.Refresh()
         $form.Hide()
 
@@ -5157,7 +5736,7 @@ function Invoke-MasActivation {
             -ArgumentList "/d /c $commandLine" `
             -Wait `
             -PassThru `
-            -NoNewWindow `
+            -WindowStyle Normal `
             -ErrorAction Stop
         $exitCode = $process.ExitCode
 
