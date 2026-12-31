@@ -32,12 +32,14 @@ if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Adm
 
     if (-not [string]::IsNullOrWhiteSpace($PSCommandPath)) {
         try {
-            Start-Process `
-                -FilePath $psExecutable `
-                -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-ElevatedRetry') `
-                -Verb RunAs `
-                -WindowStyle Hidden `
-                -ErrorAction Stop | Out-Null
+            $elevationStartParameters = @{
+                FilePath = $psExecutable
+                ArgumentList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-ElevatedRetry')
+                Verb = 'RunAs'
+                WindowStyle = 'Hidden'
+                ErrorAction = 'Stop'
+            }
+            Start-Process @elevationStartParameters | Out-Null
         }
         catch {
             Write-Host 'Elevarea la drepturi de Administrator a fost anulata sau a esuat.' -ForegroundColor Yellow
@@ -55,7 +57,9 @@ try {
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
-    catch {}
+    catch {
+        # Ignorat intentionat: TLS 1.2 poate sa nu fie configurabil in acest host.
+    }
     Invoke-RestMethod -Uri '__SCRIPT_URL__' | Invoke-Expression
 }
 catch {
@@ -67,12 +71,14 @@ catch {
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrapCommand))
 
     try {
-        Start-Process `
-            -FilePath $psExecutable `
-            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedCommand) `
-            -Verb RunAs `
-            -WindowStyle Hidden `
-            -ErrorAction Stop | Out-Null
+        $elevationStartParameters = @{
+            FilePath = $psExecutable
+            ArgumentList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedCommand)
+            Verb = 'RunAs'
+            WindowStyle = 'Hidden'
+            ErrorAction = 'Stop'
+        }
+        Start-Process @elevationStartParameters | Out-Null
         return
     }
     catch {
@@ -90,6 +96,7 @@ if ($consoleWindow -ne [IntPtr]::Zero) {
     [void][WindowsToolkitConsoleWindow]::ShowWindow($consoleWindow, 0)
 }
 try { $Host.UI.RawUI.WindowTitle = 'Windows Toolkit' } catch { }
+
 # ==============================
 # Windows Toolkit GUI
 # ==============================
@@ -281,12 +288,11 @@ function New-CardPanel {
     $card.Location = New-Object System.Drawing.Point($X, $Y)
     $card.Size = New-Object System.Drawing.Size($Width, $Height)
     $card.BackColor = $script:Theme.BgCard
-    $card.Tag = @{ Title = $Title }
     $card.Add_Paint({
-        param($sender, $eventArgs)
+        param($control, $paintArgs)
         $pen = New-Object System.Drawing.Pen($script:Theme.Border, 1)
         try {
-            $eventArgs.Graphics.DrawRectangle($pen, 0, 0, $sender.Width - 1, $sender.Height - 1)
+            $paintArgs.Graphics.DrawRectangle($pen, 0, 0, $control.Width - 1, $control.Height - 1)
         }
         finally {
             $pen.Dispose()
@@ -396,30 +402,30 @@ function Enable-DarkComboBox {
     $Combo.BackColor = $script:Theme.BgMain
     $Combo.ForeColor = $script:Theme.TextPrimary
     $Combo.Add_DrawItem({
-        param($sender, $eventArgs)
-        if ($eventArgs.Index -lt 0) { return }
-        $isSelected = ($eventArgs.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0
+        param($comboControl, $drawArgs)
+        if ($drawArgs.Index -lt 0) { return }
+        $isSelected = ($drawArgs.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0
         $background = if ($isSelected) { $script:Theme.Accent } else { $script:Theme.BgMain }
         $backgroundBrush = New-Object System.Drawing.SolidBrush($background)
         $foregroundBrush = New-Object System.Drawing.SolidBrush($script:Theme.TextPrimary)
         $stringFormat = New-Object System.Drawing.StringFormat
         $stringFormat.LineAlignment = [System.Drawing.StringAlignment]::Center
         try {
-            $eventArgs.Graphics.FillRectangle($backgroundBrush, $eventArgs.Bounds)
-            $item = $sender.Items[$eventArgs.Index]
-            $text = if ($sender.DisplayMember -and $item.PSObject.Properties[$sender.DisplayMember]) {
-                [string]$item.($sender.DisplayMember)
+            $drawArgs.Graphics.FillRectangle($backgroundBrush, $drawArgs.Bounds)
+            $item = $comboControl.Items[$drawArgs.Index]
+            $text = if ($comboControl.DisplayMember -and $item.PSObject.Properties[$comboControl.DisplayMember]) {
+                [string]$item.($comboControl.DisplayMember)
             }
             else {
                 [string]$item
             }
             $rectangle = New-Object System.Drawing.RectangleF(
-                ($eventArgs.Bounds.X + 6),
-                $eventArgs.Bounds.Y,
-                ($eventArgs.Bounds.Width - 10),
-                $eventArgs.Bounds.Height
+                ($drawArgs.Bounds.X + 6),
+                $drawArgs.Bounds.Y,
+                ($drawArgs.Bounds.Width - 10),
+                $drawArgs.Bounds.Height
             )
-            $eventArgs.Graphics.DrawString($text, $eventArgs.Font, $foregroundBrush, $rectangle, $stringFormat)
+            $drawArgs.Graphics.DrawString($text, $drawArgs.Font, $foregroundBrush, $rectangle, $stringFormat)
         }
         finally {
             $backgroundBrush.Dispose()
@@ -598,13 +604,7 @@ function Set-ProgressDetail {
     if ($script:progressSequence) {
         $sequence = $script:progressSequence
         $percent = [int][Math]::Floor(($sequence.Completed * 100.0) / $sequence.Total)
-        Set-ProgressValue `
-            -Percent $percent `
-            -Label "$($sequence.Completed)/$($sequence.Total) gata - $percent%"
-        if ($script:statusLabel) {
-            $script:statusLabel.Text = "Finalizat: $Label"
-            $script:statusLabel.Refresh()
-        }
+        Set-ProgressValue  -Percent $percent  -Label "$($sequence.Completed)/$($sequence.Total) gata - $percent%"
     }
     else {
         Set-ProgressValue -Percent 0 -Label 'Progres - 0%'
@@ -616,11 +616,6 @@ function Set-ProgressDetail {
 }
 
 function Complete-ProgressStep {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Label
-    )
-
     if (-not $script:progressSequence) { return }
     if ($script:progressSequence.Completed -ge $script:progressSequence.Total) {
         throw 'Progresul a raportat mai multe etape finalizate decat au fost declarate.'
@@ -629,9 +624,7 @@ function Complete-ProgressStep {
     $script:progressSequence.Completed++
     $sequence = $script:progressSequence
     $percent = [int][Math]::Floor(($sequence.Completed * 100.0) / $sequence.Total)
-    Set-ProgressValue `
-        -Percent $percent `
-        -Label "$($sequence.Completed)/$($sequence.Total) gata - $percent%"
+    Set-ProgressValue -Percent $percent -Label "$($sequence.Completed)/$($sequence.Total) gata - $percent%"
 }
 
 function Complete-ProgressSequence {
@@ -691,75 +684,50 @@ function Invoke-RemoteFileDownload {
 
     $ownsProgressSequence = $null -eq $script:progressSequence
     if ($ownsProgressSequence) {
-Start-ProgressSequence -Title 'Descarcare' -Total 1
+        Start-ProgressSequence -Title 'Descarcare' -Total 1
     }
 
-try {
-        $folder = Split-Path `
-            -Path $Destination `
-            -Parent
-
-if (-not (Test-Path -LiteralPath $folder)) {
-            New-Item `
-                -Path $folder `
-                -ItemType Directory `
-                -Force `
-                -ErrorAction Stop | Out-Null
+    try {
+        $folder = Split-Path -Path $Destination -Parent
+        if (-not (Test-Path -LiteralPath $folder)) {
+            New-Item -Path $folder -ItemType Directory -Force -ErrorAction Stop | Out-Null
         }
 
         Set-ProgressDetail -Label "Descarcare $([System.IO.Path]::GetFileName($Destination))"
-Show-Status `
-            -Message "Se descarca $([System.IO.Path]::GetFileName($Destination))..."
-
-$bitsCommand = Get-Command `
-            -Name 'Start-BitsTransfer' `
-            -ErrorAction SilentlyContinue
-
-if ($null -ne $bitsCommand) {
+        Show-Status -Message "Se descarca $([System.IO.Path]::GetFileName($Destination))..."
+        $bitsCommand = Get-Command -Name 'Start-BitsTransfer' -ErrorAction SilentlyContinue
+        $useWebRequest = $null -eq $bitsCommand
+        if ($bitsCommand) {
             try {
-                Start-BitsTransfer `
-                    -Source $Url `
-                    -Destination $Destination `
-                    -DisplayName 'Windows Toolkit' `
-                    -Description 'Descarcare fisier' `
-                    -ErrorAction Stop
+                Start-BitsTransfer -Source $Url -Destination $Destination -DisplayName 'Windows Toolkit' -Description 'Descarcare fisier' -ErrorAction Stop
             }
             catch {
                 Set-ProgressDetail -Label 'Descarcare alternativa'
-                Show-Status `
-                    -Message 'BITS a esuat. Se foloseste descarcarea alternativa.'
-
-Invoke-WebRequest `
-                    -Uri $Url `
-                    -OutFile $Destination `
-                    -UseBasicParsing `
-                    -ErrorAction Stop
+                Show-Status -Message 'BITS a esuat. Se foloseste descarcarea alternativa.'
+                $useWebRequest = $true
             }
         }
-        else {
-            Invoke-WebRequest `
-                -Uri $Url `
-                -OutFile $Destination `
-                -UseBasicParsing `
-                -ErrorAction Stop
+
+        if ($useWebRequest) {
+            Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -ErrorAction Stop
         }
 
-if (-not (Test-Path -LiteralPath $Destination)) {
+        if (-not (Test-Path -LiteralPath $Destination)) {
             throw "Fisierul nu a fost gasit dupa descarcare: $Destination"
         }
 
-if ((Get-Item -LiteralPath $Destination -ErrorAction Stop).Length -eq 0) {
+        if ((Get-Item -LiteralPath $Destination -ErrorAction Stop).Length -eq 0) {
             throw "Fisierul descarcat este gol: $Destination"
         }
 
         if ($ownsProgressSequence) {
-            Complete-ProgressStep -Label 'Descarcare terminata'
+            Complete-ProgressStep
             Complete-ProgressSequence
         }
         else {
             Set-ProgressDetail -Label "Descarcat: $([System.IO.Path]::GetFileName($Destination))"
         }
-Show-Status -Message 'Descarcarea s-a terminat.'
+        Show-Status -Message 'Descarcarea s-a terminat.'
         return $true
     }
     catch {
@@ -797,7 +765,6 @@ function New-DesktopShortcutFromStartMenu {
             '7-Zip'                               = @{ Patterns = @('7-Zip File Manager', '7-Zip'); Exe = @('7zFM.exe') }
             'Spotify'                             = @{ Patterns = @('Spotify'); Exe = @('Spotify.exe') }
             'Notepad++'                           = @{ Patterns = @('Notepad++'); Exe = @('notepad++.exe') }
-            'Java 8 x64 (Temurin / AdoptOpenJDK)' = @{ Skip = $true }
             'Google Earth Pro'                    = @{ Patterns = @('Google Earth Pro'); Exe = @('googleearth.exe') }
             'Winamp'                              = @{ Patterns = @('Winamp'); Exe = @('winamp.exe') }
             'Malwarebytes'                        = @{ Patterns = @('Malwarebytes'); Exe = @('Malwarebytes.exe') }
@@ -806,7 +773,6 @@ function New-DesktopShortcutFromStartMenu {
             'CrystalDiskInfo'                     = @{ Patterns = @('CrystalDiskInfo*'); Exe = @('DiskInfo64.exe', 'DiskInfo32.exe') }
             'HWiNFO'                              = @{ Patterns = @('HWiNFO*'); Exe = @('HWiNFO64.exe', 'HWiNFO32.exe') }
             'CPU-Z'                               = @{ Patterns = @('*CPU-Z*'); Exe = @('cpuz.exe') }
-            'GPU-Z'                               = @{ Patterns = @('*GPU-Z*'); Exe = @('GPU-Z*.exe') }
             'CrystalDiskMark'                     = @{ Patterns = @('CrystalDiskMark*'); Exe = @('DiskMark64.exe', 'DiskMark32.exe') }
             'Rufus'                               = @{ Patterns = @('Rufus*'); Exe = @('rufus*.exe') }
             'Everything'                          = @{ Patterns = @('Everything'); Exe = @('Everything.exe') }
@@ -873,7 +839,9 @@ function New-DesktopShortcutFromStartMenu {
                         }
                     }
                 }
-                catch { }
+                catch {
+                    # Ignorat intentionat: shortcut-ul poate fi inaccesibil sau invalid.
+                }
             }
             return $false
         }
@@ -1026,10 +994,30 @@ function Test-ChocolateyPackageInstalled {
     }
 }
 
-function Ensure-WingetAvailable {
-    $wingetCommand = Get-Command `
-        -Name 'winget.exe' `
-        -ErrorAction SilentlyContinue
+function Get-WingetCommand {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 100)]
+        [int]$Attempts
+    )
+
+    for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
+        $wingetCommand = Get-Command -Name 'winget.exe' -ErrorAction SilentlyContinue
+        if ($null -ne $wingetCommand) {
+            return $wingetCommand
+        }
+        Start-Sleep -Seconds 1
+    }
+
+    return $null
+}
+
+function Register-WingetAppInstaller {
+    Add-AppxPackage -RegisterByFamilyName -MainPackage 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' -ErrorAction Stop
+}
+
+function Initialize-Winget {
+    $wingetCommand = Get-Command -Name 'winget.exe' -ErrorAction SilentlyContinue
 
     if ($null -ne $wingetCommand) {
         return $wingetCommand.Source
@@ -1041,9 +1029,7 @@ function Ensure-WingetAvailable {
         throw "Microsoft App Installer (winget) necesita Windows 10 versiunea 1809 (build 17763) sau mai nou. Acest PC ruleaza Windows build $($currentWindowsVersion.Build)."
     }
 
-    $installerPath = Join-Path `
-        -Path ([System.IO.Path]::GetTempPath()) `
-        -ChildPath ('WindowsToolkit-AppInstaller_{0}.msixbundle' -f [Guid]::NewGuid().ToString('N'))
+    $installerPath = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('WindowsToolkit-AppInstaller_{0}.msixbundle' -f [Guid]::NewGuid().ToString('N'))
     $storeUrl = 'https://apps.microsoft.com/detail/9nblggh4nns1'
     $registrationError = $null
 
@@ -1052,66 +1038,27 @@ function Ensure-WingetAvailable {
         Show-Status -Message 'Se configureaza Microsoft App Installer...'
 
         try {
-            Add-AppxPackage `
-                -RegisterByFamilyName `
-                -MainPackage 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' `
-                -ErrorAction Stop
+            Register-WingetAppInstaller
         }
         catch {
             $registrationError = $_.Exception.Message
         }
 
-        for ($attempt = 0; $attempt -lt 5; $attempt++) {
-            $wingetCommand = Get-Command `
-                -Name 'winget.exe' `
-                -ErrorAction SilentlyContinue
-
-            if ($null -ne $wingetCommand) {
-                return $wingetCommand.Source
-            }
-
-            Start-Sleep -Seconds 1
+        $wingetCommand = Get-WingetCommand -Attempts 5
+        if ($null -ne $wingetCommand) {
+            return $wingetCommand.Source
         }
 
-        Invoke-RemoteFileDownload `
-            -Url 'https://aka.ms/getwinget' `
-            -Destination $installerPath | Out-Null
+        Invoke-RemoteFileDownload -Url 'https://aka.ms/getwinget' -Destination $installerPath | Out-Null
 
         Set-ProgressDetail -Label 'Instalare Microsoft App Installer'
         Show-Status -Message 'Se instaleaza Microsoft App Installer...'
-        Add-AppxPackage `
-            -Path $installerPath `
-            -ErrorAction Stop
-
-        for ($attempt = 0; $attempt -lt 10; $attempt++) {
-            $wingetCommand = Get-Command `
-                -Name 'winget.exe' `
-                -ErrorAction SilentlyContinue
-
-            if ($null -ne $wingetCommand) {
-                break
-            }
-
-            Start-Sleep -Seconds 1
-        }
+        Add-AppxPackage -Path $installerPath -ErrorAction Stop
+        $wingetCommand = Get-WingetCommand -Attempts 10
 
         if ($null -eq $wingetCommand) {
-            Add-AppxPackage `
-                -RegisterByFamilyName `
-                -MainPackage 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' `
-                -ErrorAction Stop
-
-            for ($attempt = 0; $attempt -lt 5; $attempt++) {
-                $wingetCommand = Get-Command `
-                    -Name 'winget.exe' `
-                    -ErrorAction SilentlyContinue
-
-                if ($null -ne $wingetCommand) {
-                    break
-                }
-
-                Start-Sleep -Seconds 1
-            }
+            Register-WingetAppInstaller
+            $wingetCommand = Get-WingetCommand -Attempts 5
         }
 
         if ($null -eq $wingetCommand) {
@@ -1131,10 +1078,7 @@ function Ensure-WingetAvailable {
     finally {
         if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
             try {
-                Remove-Item `
-                    -LiteralPath $installerPath `
-                    -Force `
-                    -ErrorAction Stop
+                Remove-Item -LiteralPath $installerPath -Force -ErrorAction Stop
             }
             catch {
                 Write-Warning "Nu s-a putut sterge pachetul temporar $installerPath : $($_.Exception.Message)"
@@ -1142,7 +1086,6 @@ function Ensure-WingetAvailable {
         }
     }
 }
-
 
 function Install-WingetPackage {
     param(
@@ -1157,9 +1100,7 @@ function Install-WingetPackage {
         [ref]$FailureReason
     )
 
-    $wingetCommand = Get-Command `
-        -Name 'winget.exe' `
-        -ErrorAction SilentlyContinue
+    $wingetCommand = Get-Command  -Name 'winget.exe'  -ErrorAction SilentlyContinue
 
     if ($null -eq $wingetCommand) {
         $message = 'winget nu este disponibil dupa configurarea Microsoft App Installer.'
@@ -1169,7 +1110,6 @@ function Install-WingetPackage {
         }
         throw $message
     }
-
 
     try {
         Set-ProgressDetail -Label "Instalare WinGet: $Name"
@@ -1192,9 +1132,7 @@ function Install-WingetPackage {
             $arguments += @('--architecture', $Architecture)
         }
 
-        $wingetResult = Invoke-WingetProcess `
-            -Path $wingetCommand.Source `
-            -Arguments $arguments
+        $wingetResult = Invoke-WingetProcess  -Path $wingetCommand.Source  -Arguments $arguments
         $exitCode = $wingetResult.ExitCode
         $output = $wingetResult.Output
 
@@ -1207,22 +1145,19 @@ function Install-WingetPackage {
             if ($null -ne $FailureReason) {
                 $FailureReason.Value = $message
             }
-            Show-Status `
-                -Message "Instalarea pentru $Name a esuat."
+            Show-Status  -Message "Instalarea pentru $Name a esuat."
 
             return $false
         }
 
-        Show-Status `
-            -Message "$Name a fost instalat. Se cauta shortcut-ul..."
+        Show-Status  -Message "$Name a fost instalat. Se cauta shortcut-ul..."
 
         Start-Sleep -Seconds 3
 
         $shortcutResult = 'NotFound'
         $shortcutCreationFailed = $false
         try {
-            $shortcutResult = New-DesktopShortcutFromStartMenu `
-                -AppName $Name
+            $shortcutResult = New-DesktopShortcutFromStartMenu  -AppName $Name
         }
         catch {
             $shortcutCreationFailed = $true
@@ -1236,20 +1171,16 @@ function Install-WingetPackage {
         }
 
         if ($shortcutResult -eq 'Created') {
-            Show-Status `
-                -Message "$Name a fost instalat si shortcut-ul a fost creat pe Desktop."
+            Show-Status  -Message "$Name a fost instalat si shortcut-ul a fost creat pe Desktop."
         }
         elseif ($shortcutResult -eq 'AlreadyExists') {
-            Show-Status `
-                -Message "$Name a fost instalat; shortcut-ul exista deja."
+            Show-Status  -Message "$Name a fost instalat; shortcut-ul exista deja."
         }
         elseif ($shortcutResult -eq 'Skipped') {
-            Show-Status `
-                -Message "$Name a fost instalat; crearea shortcut-ului nu este necesara."
+            Show-Status  -Message "$Name a fost instalat; crearea shortcut-ului nu este necesara."
         }
         elseif (-not $shortcutCreationFailed -and $shortcutResult -eq 'NotFound') {
-            Show-Status `
-                -Message "$Name a fost instalat, dar shortcut-ul nu a fost gasit."
+            Show-Status  -Message "$Name a fost instalat, dar shortcut-ul nu a fost gasit."
         }
         elseif (-not $shortcutCreationFailed) {
             throw "Rezultat neasteptat la crearea shortcut-ului pentru $Name : $shortcutResult"
@@ -1258,8 +1189,7 @@ function Install-WingetPackage {
         return $true
     }
     catch {
-        Show-Status `
-            -Message "Instalarea pentru $Name a esuat."
+        Show-Status  -Message "Instalarea pentru $Name a esuat."
 
         if ($null -ne $FailureReason) {
             $FailureReason.Value = $_.Exception.Message
@@ -1311,36 +1241,27 @@ function Get-DetectedWindowsBuild {
     return [int]$buildNumber
 }
 
-function Ensure-ChocolateyAvailable {
-    $chocolateyCommand = Get-Command `
-        -Name 'choco.exe' `
-        -ErrorAction SilentlyContinue
+function Initialize-Chocolatey {
+    $chocolateyCommand = Get-Command  -Name 'choco.exe'  -ErrorAction SilentlyContinue
     if ($null -ne $chocolateyCommand) {
         return $chocolateyCommand.Source
     }
 
-    $installerPath = Join-Path `
-        -Path ([System.IO.Path]::GetTempPath()) `
-        -ChildPath ('WindowsToolkit-Chocolatey_{0}.ps1' -f [Guid]::NewGuid().ToString('N'))
+    $installerPath = Join-Path  -Path ([System.IO.Path]::GetTempPath())  -ChildPath ('WindowsToolkit-Chocolatey_{0}.ps1' -f [Guid]::NewGuid().ToString('N'))
     $installerUrl = 'https://community.chocolatey.org/install.ps1'
 
     try {
         $previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
         try {
-            [Net.ServicePointManager]::SecurityProtocol = `
-                $previousSecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            Invoke-RemoteFileDownload `
-                -Url $installerUrl `
-                -Destination $installerPath | Out-Null
+            [Net.ServicePointManager]::SecurityProtocol =  $previousSecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Invoke-RemoteFileDownload  -Url $installerUrl  -Destination $installerPath | Out-Null
         }
         finally {
             [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
         }
 
         Show-Status -Message 'Se instaleaza managerul Chocolatey...'
-        $powershellPath = Join-Path `
-            -Path $env:WINDIR `
-            -ChildPath 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $powershellPath = Join-Path  -Path $env:WINDIR  -ChildPath 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $startParameters = @{
             FilePath = $powershellPath
             ArgumentList = "-NoProfile -ExecutionPolicy Bypass -File `"$installerPath`""
@@ -1355,13 +1276,9 @@ function Ensure-ChocolateyAvailable {
             throw "Instalarea Chocolatey a esuat (cod $exitCode)."
         }
 
-        $chocolateyPath = Join-Path `
-            -Path $env:ProgramData `
-            -ChildPath 'chocolatey\bin\choco.exe'
+        $chocolateyPath = Join-Path  -Path $env:ProgramData  -ChildPath 'chocolatey\bin\choco.exe'
         if (-not (Test-Path -LiteralPath $chocolateyPath -PathType Leaf)) {
-            $chocolateyCommand = Get-Command `
-                -Name 'choco.exe' `
-                -ErrorAction SilentlyContinue
+            $chocolateyCommand = Get-Command  -Name 'choco.exe'  -ErrorAction SilentlyContinue
             if ($null -eq $chocolateyCommand) {
                 throw 'Chocolatey a raportat instalarea, dar choco.exe nu este disponibil.'
             }
@@ -1391,14 +1308,11 @@ function Install-ChocolateyPackages {
         throw 'Unele aplicatii selectate nu au un pachet Chocolatey de rezerva.'
     }
 
-    $chocolateyPath = Ensure-ChocolateyAvailable
+    $chocolateyPath = Initialize-Chocolatey
     $logFolder = Join-Path -Path $env:ProgramData -ChildPath 'chocolatey\logs'
-    $logPath = Join-Path `
-        -Path $logFolder `
-        -ChildPath ('WindowsToolkit-Chocolatey_{0}.log' -f [Guid]::NewGuid().ToString('N'))
+    $logPath = Join-Path  -Path $logFolder  -ChildPath ('WindowsToolkit-Chocolatey_{0}.log' -f [Guid]::NewGuid().ToString('N'))
     $quotedLogPath = '"' + $logPath + '"'
-    $arguments = 'install {0} --yes --no-progress --accept-license --log-file={1}' -f `
-        ($packageIds -join ' '), $quotedLogPath
+    $arguments = 'install {0} --yes --no-progress --accept-license --log-file={1}' -f  ($packageIds -join ' '), $quotedLogPath
     $startParameters = @{
         FilePath = $chocolateyPath
         ArgumentList = $arguments
@@ -1413,15 +1327,9 @@ function Install-ChocolateyPackages {
         $exitCode = Wait-ForProcessWithProgress -Process $process
         Start-Sleep -Milliseconds 500
 
-        $verifiedApps = @()
         $unverifiedApps = @()
         foreach ($app in $Apps) {
-            if (Test-ChocolateyPackageInstalled `
-                -ChocolateyPath $chocolateyPath `
-                -PackageId $app.ChocolateyId) {
-                $verifiedApps += $app.Name
-            }
-            else {
+            if (-not (Test-ChocolateyPackageInstalled -ChocolateyPath $chocolateyPath -PackageId $app.ChocolateyId)) {
                 $unverifiedApps += $app.Name
             }
         }
@@ -1450,16 +1358,12 @@ function Install-ChocolateyPackages {
     }
 }
 
-
 function Get-DownloadsFolder {
     $downloadsFolder = [Environment]::GetFolderPath(
         [Environment+SpecialFolder]::UserProfile
     ) | ForEach-Object { Join-Path -Path $_ -ChildPath 'Downloads' }
 
-    $registryFolder = Get-ItemProperty `
-        -Path 'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' `
-        -Name '{374DE290-123F-4565-9164-39C4925E467B}' `
-        -ErrorAction SilentlyContinue
+    $registryFolder = Get-ItemProperty  -Path 'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'  -Name '{374DE290-123F-4565-9164-39C4925E467B}'  -ErrorAction SilentlyContinue
 
     if ($registryFolder) {
         $resolvedFolder = [Environment]::ExpandEnvironmentVariables(
@@ -1471,18 +1375,13 @@ function Get-DownloadsFolder {
     }
 
     if (-not (Test-Path -LiteralPath $downloadsFolder)) {
-        New-Item `
-            -Path $downloadsFolder `
-            -ItemType Directory `
-            -Force `
-            -ErrorAction Stop | Out-Null
+        New-Item  -Path $downloadsFolder  -ItemType Directory  -Force  -ErrorAction Stop | Out-Null
     }
 
     return $downloadsFolder
 }
 
-
-function Download-TemurinJre {
+function Save-TemurinJre {
     param(
         [Parameter(Mandatory = $true)]
         [string]$JavaVersion,
@@ -1506,14 +1405,10 @@ function Download-TemurinJre {
 
         $package = $asset[0].binary.installer
         $downloadsFolder = Get-DownloadsFolder
-        $installerPath = Join-Path `
-            -Path $downloadsFolder `
-            -ChildPath ('Java-{0}-Temurin-x64.msi' -f $JavaVersion)
+        $installerPath = Join-Path  -Path $downloadsFolder  -ChildPath ('Java-{0}-Temurin-x64.msi' -f $JavaVersion)
 
         Show-Status -Message "Se descarca $Name in Downloads..."
-        Invoke-RemoteFileDownload `
-            -Url $package.link `
-            -Destination $installerPath
+        Invoke-RemoteFileDownload  -Url $package.link  -Destination $installerPath
 
         if ($package.checksum) {
             $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -1524,10 +1419,7 @@ function Download-TemurinJre {
 
         Show-Status -Message "$Name a fost descarcat in Downloads."
         Set-ProgressDetail -Label "Instalare Java: $Name"
-        $process = Start-Process `
-            -FilePath "$env:WINDIR\System32\msiexec.exe" `
-            -ArgumentList @('/i', "`"$installerPath`"") `
-            -PassThru
+        $process = Start-Process  -FilePath "$env:WINDIR\System32\msiexec.exe"  -ArgumentList @('/i', "`"$installerPath`"")  -PassThru
 
         $exitCode = Wait-ForProcessWithProgress -Process $process
         if ($exitCode -ne 0 -and $exitCode -ne 3010) {
@@ -1549,8 +1441,7 @@ function Download-TemurinJre {
     }
 }
 
-
-function Download-JarFix {
+function Save-JarFix {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Url
@@ -1563,9 +1454,7 @@ function Download-JarFix {
         $jarFixPath = Join-Path -Path $downloadsFolder -ChildPath 'JarFix.exe'
 
         Show-Status -Message 'Se descarca JarFix in Downloads...'
-        Invoke-RemoteFileDownload `
-            -Url $Url `
-            -Destination $jarFixPath
+        Invoke-RemoteFileDownload  -Url $Url  -Destination $jarFixPath
 
         $actualHash = (Get-FileHash -LiteralPath $jarFixPath -Algorithm SHA256 -ErrorAction Stop).Hash
         if ($actualHash -ne $expectedHash) {
@@ -1574,9 +1463,7 @@ function Download-JarFix {
 
         Show-Status -Message 'JarFix a fost descarcat in Downloads.'
         Set-ProgressDetail -Label 'Executare JarFix'
-        $process = Start-Process `
-            -FilePath $jarFixPath `
-            -PassThru
+        $process = Start-Process  -FilePath $jarFixPath  -PassThru
 
         $exitCode = Wait-ForProcessWithProgress -Process $process
         if ($exitCode -ne 0) {
@@ -1597,7 +1484,6 @@ function Download-JarFix {
         return $false
     }
 }
-
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Windows Toolkit'
@@ -1705,14 +1591,18 @@ $script:footerAppServicePanel.BackColor = $script:Theme.BgSidebar
 $script:footerAppServicePanel.Visible = $false
 $script:footerActionHost.Controls.Add($script:footerAppServicePanel)
 
-$footerPanel.Add_Resize({
-    $script:footerActionHost.Width = [Math]::Max(500, ($this.ClientSize.Width - 390))
-    $script:footerActionHost.Left = $this.ClientSize.Width - $script:footerActionHost.Width
-    $script:statusLabel.Width = [Math]::Max(145, ($this.ClientSize.Width - 32))
+function Update-FooterLayout {
+    $script:footerActionHost.Width = [Math]::Max(500, ($footerPanel.ClientSize.Width - 390))
+    $script:footerActionHost.Left = $footerPanel.ClientSize.Width - $script:footerActionHost.Width
+    $script:statusLabel.Width = [Math]::Max(145, ($footerPanel.ClientSize.Width - 32))
     $progressWidth = [Math]::Max(120, [Math]::Min(240, ($script:footerActionHost.Left - 32)))
     $script:progressTrack.Width = $progressWidth
     $script:progressLabel.Width = [Math]::Min(200, $progressWidth)
-})
+    if ($null -ne $installButton) {
+        $installButton.Left = $script:footerInstallPanel.ClientSize.Width - $installButton.Width - 8
+    }
+}
+$footerPanel.Add_Resize({ Update-FooterLayout })
 $form.Controls.Add($contentPanel)
 $form.Controls.Add($sidebarPanel)
 $form.Controls.Add($footerPanel)
@@ -1803,13 +1693,7 @@ $navItems = @(
 )
 for ($navIndex = 0; $navIndex -lt $navItems.Count; $navIndex++) {
     $navItem = $navItems[$navIndex]
-    $navButton = New-ModernButton `
-        -Text $navItem.Text `
-        -X 16 `
-        -Y (92 + ($navIndex * 50)) `
-        -Width 188 `
-        -Height 42 `
-        -Variant 'Nav'
+    $navButton = New-ModernButton  -Text $navItem.Text  -X 16  -Y (92 + ($navIndex * 50))  -Width 188  -Height 42  -Variant 'Nav'
     $navButton.Tag.PageKey = $navItem.Key
     $script:navButtons[$navItem.Key] = $navButton
     $sidebarPanel.Controls.Add($navButton)
@@ -1820,10 +1704,7 @@ for ($navIndex = 0; $navIndex -lt $navItems.Count; $navIndex++) {
 $script:navIndicator.BringToFront()
 
 # 1. Install Apps
-$tabApps = New-ToolkitPage `
-    -PageKey 'InstallApps' `
-    -Title 'Install Apps' `
-    -Subtitle 'Alege aplicatiile dorite; descarcarile si instalarile sunt raportate in bara de stare.'
+$tabApps = New-ToolkitPage  -PageKey 'InstallApps'  -Title 'Install Apps'  -Subtitle 'Alege aplicatiile dorite; descarcarile si instalarile sunt raportate in bara de stare.'
 
 $appList = @(
     [PSCustomObject]@{ Name = 'Google Chrome'; Category = 'Browsere'; Id = 'Google.Chrome'; Architecture = ''; Kind = 'Winget'; Url = ''; Description = 'Browser web pentru site-uri, conturi si aplicatii online.' },
@@ -1855,7 +1736,6 @@ $appToolTip.InitialDelay = 400
 $appToolTip.ReshowDelay = 100
 $appToolTip.ShowAlways = $true
 
-$appChecks = @()
 $script:appCategoryCards = @()
 $script:appChecks = @()
 
@@ -1863,22 +1743,19 @@ $selectAllAppsButton = New-ModernButton -Text 'Select All' -Width 96 -Height 36 
 $selectAllAppsButton.Location = New-Object System.Drawing.Point(0, 10)
 $script:footerInstallPanel.Controls.Add($selectAllAppsButton)
 
-$appSelectionCountLabel = New-Object System.Windows.Forms.Label
-$appSelectionCountLabel.Text = "0 / $($appList.Count) selectate"
-$appSelectionCountLabel.Font = $script:FontSmall
-$appSelectionCountLabel.ForeColor = $script:Theme.TextMuted
-$appSelectionCountLabel.Location = New-Object System.Drawing.Point(106, 18)
-$appSelectionCountLabel.Size = New-Object System.Drawing.Size(150, 22)
-$script:footerInstallPanel.Controls.Add($appSelectionCountLabel)
-$script:appSelectionCountLabel = $appSelectionCountLabel
+$script:appSelectionCountLabel = New-Object System.Windows.Forms.Label
+$script:appSelectionCountLabel.Text = "0 / $($appList.Count) selectate"
+$script:appSelectionCountLabel.Font = $script:FontSmall
+$script:appSelectionCountLabel.ForeColor = $script:Theme.TextMuted
+$script:appSelectionCountLabel.Location = New-Object System.Drawing.Point(106, 18)
+$script:appSelectionCountLabel.Size = New-Object System.Drawing.Size(150, 22)
+$script:footerInstallPanel.Controls.Add($script:appSelectionCountLabel)
 
 $installButton = New-ModernButton -Text 'Install Selected' -Width 150 -Height 38 -Variant 'Primary'
 $installButton.Top = 9
 $installButton.Anchor = 'Top,Right'
 $script:footerInstallPanel.Controls.Add($installButton)
-$script:footerInstallPanel.Add_Resize({
-    $installButton.Left = $this.ClientSize.Width - $installButton.Width - 8
-})
+$script:footerInstallPanel.Add_Resize({ Update-FooterLayout })
 
 function Update-AppSelectionFooter {
     $selectedCount = @($script:appChecks | Where-Object { $_.Checked }).Count
@@ -1923,7 +1800,7 @@ foreach ($category in $categoryLayout) {
         $check.Add_CheckedChanged({ Update-AppSelectionFooter })
         $card.Controls.Add($check)
         $appToolTip.SetToolTip($check, $app.Description)
-        $appChecks += $check
+        $script:appChecks += $check
         $categoryChecks += $check
     }
 
@@ -1935,15 +1812,19 @@ foreach ($category in $categoryLayout) {
     }
     $categoryTop[$category.Column] += $cardHeight + 12
 }
-$script:appChecks = $appChecks
-
-function Set-AppCategoryCardLayout {
-    $pageWidth = $tabApps.ClientSize.Width
+function Set-CategoryCardLayout {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Windows.Forms.Control]$Page,
+        [Parameter(Mandatory = $true)]
+        [object[]]$Cards
+    )
+    $pageWidth = $Page.ClientSize.Width
     if ($pageWidth -le 0) {
         $pageWidth = $form.ClientSize.Width - $sidebarPanel.Width
     }
     $cardWidth = [Math]::Max(280, [int][Math]::Floor(($pageWidth - 60) / 2))
-    foreach ($cardInfo in $script:appCategoryCards) {
+    foreach ($cardInfo in $Cards) {
         $cardInfo.Panel.Left = 20 + ($cardInfo.Column * ($cardWidth + 20))
         $cardInfo.Panel.Width = $cardWidth
         $cardInfo.Panel.Controls[0].Width = $cardWidth - 28
@@ -1953,13 +1834,12 @@ function Set-AppCategoryCardLayout {
         }
     }
 }
-$tabApps.Add_Resize({ Set-AppCategoryCardLayout })
-Set-AppCategoryCardLayout
+$tabApps.Add_Resize({ Set-CategoryCardLayout -Page $tabApps -Cards $script:appCategoryCards })
 Update-AppSelectionFooter
 
 $installButton.Add_Click({
     $selected = @(
-        $appChecks |
+        $script:appChecks |
             Where-Object { $_.Checked }
     )
 
@@ -1993,26 +1873,24 @@ try {
         if ($needsWingetSetup) {
             try {
                 Set-ProgressDetail -Label 'Detectare versiune Windows si WinGet'
-                $wingetCommand = Get-Command `
-                    -Name 'winget.exe' `
-                    -ErrorAction SilentlyContinue
+                $wingetCommand = Get-Command  -Name 'winget.exe'  -ErrorAction SilentlyContinue
                 if ($null -ne $wingetCommand) {
                     $wingetReady = $true
-                    Complete-ProgressStep -Label 'WinGet existent detectat'
+                    Complete-ProgressStep
                 }
                 else {
                     $windowsBuild = Get-DetectedWindowsBuild
                     if ($windowsBuild -lt 17763) {
                         throw "Windows build $windowsBuild nu este compatibil oficial cu WinGet; se va incerca managerul alternativ."
                     }
-                    Ensure-WingetAvailable | Out-Null
+                    Initialize-Winget | Out-Null
                     $wingetReady = $true
-                    Complete-ProgressStep -Label 'WinGet pregatit'
+                    Complete-ProgressStep
                 }
             }
             catch {
                 $wingetSetupError = $_.Exception.Message
-                Complete-ProgressStep -Label 'WinGet indisponibil; fallback activ'
+                Complete-ProgressStep
             }
         }
 
@@ -2041,21 +1919,15 @@ try {
                 }
             }
             elseif ($item.Tag.Kind -eq 'JarFix') {
-                $installed = Download-JarFix -Url $item.Tag.Url
+                $installed = Save-JarFix -Url $item.Tag.Url
             }
             elseif ($item.Tag.Kind -eq 'JavaDownload') {
-                $installed = Download-TemurinJre `
-                    -JavaVersion $item.Tag.JavaVersion `
-                    -Name $item.Tag.Name
+                $installed = Save-TemurinJre  -JavaVersion $item.Tag.JavaVersion  -Name $item.Tag.Name
             }
             else {
                 if ($wingetReady) {
                     $wingetFailureReason = ''
-                    $installed = Install-WingetPackage `
-                        -Id $item.Tag.Id `
-                        -Name $item.Tag.Name `
-                        -Architecture $item.Tag.Architecture `
-                        -FailureReason ([ref]$wingetFailureReason)
+                    $installed = Install-WingetPackage  -Id $item.Tag.Id  -Name $item.Tag.Name  -Architecture $item.Tag.Architecture  -FailureReason ([ref]$wingetFailureReason)
                     if (-not $installed) {
                         $failureReason = $wingetFailureReason
                     }
@@ -2087,7 +1959,7 @@ try {
             }
             $completedApps++
             if (-not $queuedForFallback) {
-                Complete-ProgressStep -Label $item.Tag.Name
+                Complete-ProgressStep
             }
         }
 
@@ -2116,7 +1988,7 @@ try {
                         catch {
                             Show-Status -Message "$($app.Name) instalat prin Chocolatey; shortcut-ul nu a putut fi creat."
                         }
-                        Complete-ProgressStep -Label $app.Name
+                        Complete-ProgressStep
                     }
                 }
                 catch {
@@ -2128,14 +2000,14 @@ try {
                         else {
                             "$($app.Name): $($_.Exception.Message)"
                         }
-                        Complete-ProgressStep -Label $app.Name
+                        Complete-ProgressStep
                     }
                 }
             }
             else {
                 foreach ($app in $fallbackApps) {
                     $failedApps += "$($app.Name): instalarea alternativa a fost anulata."
-                    Complete-ProgressStep -Label $app.Name
+                    Complete-ProgressStep
                 }
             }
         }
@@ -2170,10 +2042,7 @@ try {
 })
 
 # 2. Tweaks
-$tabPerformance = New-ToolkitPage `
-    -PageKey 'Tweaks' `
-    -Title 'Tweaks' `
-    -Subtitle 'Performanta, teme si optiuni pentru Windows.'
+$tabPerformance = New-ToolkitPage  -PageKey 'Tweaks'  -Title 'Tweaks'  -Subtitle 'Performanta, teme si optiuni pentru Windows.'
 
 $script:isSyncingTweaksUi = $true
 $tweakPowerCard = New-CardPanel -Title 'Performanta si alimentare' -X 20 -Y 15 -Width 700 -Height 360
@@ -2186,6 +2055,43 @@ $tabPerformance.Controls.Add($tweakMenuCard)
 # ==================================================
 # Tema Windows
 # ==================================================
+
+function Send-ThemeChangeBroadcast {
+    if ($null -eq ('WindowsToolkitThemeRefresh' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class WindowsToolkitThemeRefresh
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint msg,
+        UIntPtr wParam,
+        string lParam,
+        uint flags,
+        uint timeout,
+        out UIntPtr result);
+}
+'@ -ErrorAction Stop
+    }
+
+    $messageResult = [UIntPtr]::Zero
+    $broadcastResult = [WindowsToolkitThemeRefresh]::SendMessageTimeout(
+        [IntPtr]0xffff,
+        0x001A,
+        [UIntPtr]::Zero,
+        'ImmersiveColorSet',
+        0x0002,
+        5000,
+        [ref]$messageResult
+    )
+    if ($broadcastResult -eq [IntPtr]::Zero) {
+        $nativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "Windows nu a propagat schimbarea temei (cod $nativeError)."
+    }
+}
 
 function Set-WindowsTheme {
     param(
@@ -2204,69 +2110,23 @@ function Set-WindowsTheme {
     try {
         $darkPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 
-        New-Item `
-            -Path $darkPath `
-            -Force `
-            -ErrorAction Stop | Out-Null
+        New-Item  -Path $darkPath  -Force  -ErrorAction Stop | Out-Null
 
         $themeSettings = @{
             AppsUseLightTheme    = $AppsUseLightTheme
             SystemUsesLightTheme = $SystemUsesLightTheme
         }
         foreach ($setting in $themeSettings.Keys) {
-            New-ItemProperty `
-                -Path $darkPath `
-                -Name $setting `
-                -PropertyType DWord `
-                -Value $themeSettings[$setting] `
-                -Force `
-                -ErrorAction Stop | Out-Null
+            New-ItemProperty  -Path $darkPath  -Name $setting  -PropertyType DWord  -Value $themeSettings[$setting]  -Force  -ErrorAction Stop | Out-Null
         }
 
-        $appliedSettings = Get-ItemProperty `
-            -LiteralPath $darkPath `
-            -Name 'AppsUseLightTheme', 'SystemUsesLightTheme' `
-            -ErrorAction Stop
+        $appliedSettings = Get-ItemProperty  -LiteralPath $darkPath  -Name 'AppsUseLightTheme', 'SystemUsesLightTheme'  -ErrorAction Stop
         if ($appliedSettings.AppsUseLightTheme -ne $AppsUseLightTheme -or
             $appliedSettings.SystemUsesLightTheme -ne $SystemUsesLightTheme) {
             throw 'Windows nu a confirmat valorile temei in registru.'
         }
 
-        if ($null -eq ('WindowsToolkitThemeRefresh' -as [type])) {
-            Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-
-public static class WindowsToolkitThemeRefresh
-{
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern IntPtr SendMessageTimeout(
-        IntPtr hWnd,
-        uint msg,
-        UIntPtr wParam,
-        string lParam,
-        uint flags,
-        uint timeout,
-        out UIntPtr result);
-}
-'@ -ErrorAction Stop
-        }
-
-        $messageResult = [UIntPtr]::Zero
-        $broadcastResult = [WindowsToolkitThemeRefresh]::SendMessageTimeout(
-            [IntPtr]0xffff,
-            0x001A,
-            [UIntPtr]::Zero,
-            'ImmersiveColorSet',
-            0x0002,
-            5000,
-            [ref]$messageResult
-        )
-        if ($broadcastResult -eq [IntPtr]::Zero) {
-            $nativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-            throw "Windows nu a propagat schimbarea temei (cod $nativeError)."
-        }
-
+        Send-ThemeChangeBroadcast
         Show-Status "Tema $ThemeName a fost aplicata. Redeschide aplicatiile care nu si-au actualizat aspectul."
     }
     catch {
@@ -2316,10 +2176,19 @@ function Set-WindowsPersonalizationValue {
         throw "Windows nu a confirmat valoarea $Name in registru."
     }
 
-    $state = Get-WindowsPersonalizationState
-    $appsValue = if ($null -eq $state.AppsUseLightTheme) { 1 } else { [int]$state.AppsUseLightTheme }
-    $systemValue = if ($null -eq $state.SystemUsesLightTheme) { 1 } else { [int]$state.SystemUsesLightTheme }
-    Set-WindowsTheme -ThemeName 'Personalizare' -AppsUseLightTheme $appsValue -SystemUsesLightTheme $systemValue
+    try {
+        Send-ThemeChangeBroadcast
+        Show-Status 'Tema Personalizare a fost aplicata. Redeschide aplicatiile care nu si-au actualizat aspectul.'
+    }
+    catch {
+        Show-Status 'Aplicarea temei Personalizare a esuat.'
+        [System.Windows.Forms.MessageBox]::Show(
+            $_.Exception.Message,
+            'Windows Toolkit - Eroare',
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error
+        ) | Out-Null
+    }
 }
 
 function Sync-TweaksThemeState {
@@ -2502,10 +2371,10 @@ $script:themeAccentToggle.Add_CheckedChanged({
 
 $oldMenuSubKey = 'Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
 $oldMenuInprocSubKey = "$oldMenuSubKey\InprocServer32"
-$windowsBuild = [Environment]::OSVersion.Version.Build
+$windowsBuild = Get-DetectedWindowsBuild
 
 $oldMenuLabel = New-Object System.Windows.Forms.Label
-$oldMenuLabel.Text = 'Schimba meniul contextual intre varianta clasica si cea noua.'
+$oldMenuLabel.Text = 'Comuta intre meniul contextual clasic si meniul nou Windows 11.'
 $oldMenuLabel.Location = New-Object System.Drawing.Point(14, 43)
 $oldMenuLabel.Size = New-Object System.Drawing.Size(660, 22)
 $oldMenuLabel.Font = $script:FontSmall
@@ -2666,8 +2535,6 @@ function Set-Windows11ContextMenu {
     }
 }
 
-$oldMenuLabel.Text = 'Comuta intre meniul contextual clasic si meniul nou Windows 11.'
-
 function Get-ClassicContextMenuState {
     $key = $null
     try {
@@ -2760,9 +2627,6 @@ $script:contextMenuToggle.Add_CheckedChanged({
     }
 })
 
-
-
-
 # Performance and system controls share the Tweaks tab.
 
 # ==================================================
@@ -2773,23 +2637,19 @@ $powerBackupPath = 'HKCU:\Software\WindowsToolkit\PowerBackup'
 
 function Test-HasBattery {
     $batteries = @(
-        Get-CimInstance `
-            -ClassName Win32_Battery `
-            -ErrorAction Stop
+        Get-CimInstance  -ClassName Win32_Battery  -ErrorAction Stop
     )
     return ($batteries.Count -gt 0)
 }
 
 function Get-ActiveSchemeGuid {
-    $out = (powercfg /getactivescheme 2>$null) -join ' '
-    if ($out -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') {
-        return $Matches[1]
+    try {
+        $plan = Get-PowerPlanInfo
+        return $plan.Guid
     }
-    return $null
-}
-
-function Refresh-PowerSettingsPage {
-    Sync-TweaksPowerState
+    catch {
+        return $null
+    }
 }
 
 function Get-PowerTimeouts {
@@ -2826,9 +2686,7 @@ return $result
 
 function Save-PowerBackup {
     if (Test-Path -LiteralPath $powerBackupPath) {
-        $existingBackup = Get-ItemProperty `
-            -Path $powerBackupPath `
-            -ErrorAction Stop
+        $existingBackup = Get-ItemProperty  -Path $powerBackupPath  -ErrorAction Stop
 
         $requiredValues = @(
             'ActiveScheme', 'MonitorAC', 'MonitorDC',
@@ -2849,27 +2707,16 @@ function Save-PowerBackup {
             return
         }
 
-        Remove-Item `
-            -LiteralPath $powerBackupPath `
-            -Recurse `
-            -Force `
-            -ErrorAction Stop
+        Remove-Item  -LiteralPath $powerBackupPath  -Recurse  -Force  -ErrorAction Stop
     }
 
-    New-Item `
-        -Path $powerBackupPath `
-        -Force `
-        -ErrorAction Stop | Out-Null
+    New-Item  -Path $powerBackupPath  -Force  -ErrorAction Stop | Out-Null
 
     $scheme = Get-ActiveSchemeGuid
     if (-not $scheme) {
         throw 'Nu s-a putut salva planul de alimentare activ.'
     }
-    Set-ItemProperty `
-        -Path $powerBackupPath `
-        -Name 'ActiveScheme' `
-        -Value $scheme `
-        -ErrorAction Stop
+    Set-ItemProperty  -Path $powerBackupPath  -Name 'ActiveScheme'  -Value $scheme  -ErrorAction Stop
 
     $timeouts = Get-PowerTimeouts
 
@@ -2883,18 +2730,11 @@ function Save-PowerBackup {
         HibernateAC = $timeouts.Hibernate[0]
         HibernateDC = $timeouts.Hibernate[1]
     }
-    $hibernateState = Get-ItemProperty `
-        -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' `
-        -Name 'HibernateEnabled' `
-        -ErrorAction SilentlyContinue
+    $hibernateState = Get-ItemProperty  -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power'  -Name 'HibernateEnabled'  -ErrorAction SilentlyContinue
     $backupValues.HibernateEnabled = if ($null -ne $hibernateState) { [int]$hibernateState.HibernateEnabled } else { 0 }
 
     foreach ($name in $backupValues.Keys) {
-        Set-ItemProperty `
-            -Path $powerBackupPath `
-            -Name $name `
-            -Value $backupValues[$name] `
-            -ErrorAction Stop
+        Set-ItemProperty  -Path $powerBackupPath  -Name $name  -Value $backupValues[$name]  -ErrorAction Stop
     }
 }
 
@@ -2984,9 +2824,7 @@ return $null
 function Restore-PowerBackup {
     if (-not (Test-Path -LiteralPath $powerBackupPath)) { return $false }
 
-    $props = Get-ItemProperty `
-        -Path $powerBackupPath `
-        -ErrorAction Stop
+    $props = Get-ItemProperty  -Path $powerBackupPath  -ErrorAction Stop
 
     if (-not $props.ActiveScheme) {
         throw 'Backup-ul nu contine planul de alimentare initial.'
@@ -3007,11 +2845,7 @@ if ($LASTEXITCODE -ne 0) {
         }
     }
 
-    Remove-Item `
-        -LiteralPath $powerBackupPath `
-        -Recurse `
-        -Force `
-        -ErrorAction Stop
+    Remove-Item  -LiteralPath $powerBackupPath  -Recurse  -Force  -ErrorAction Stop
 
     return $true
 }
@@ -3020,8 +2854,7 @@ if ($LASTEXITCODE -ne 0) {
 # Maximum Performance
 # ==================================================
 
-$maxButton = New-ModernButton -Text 'Maximum Performance' -Width 210 -Height 34 -Variant 'Secondary'
-$maxButton.Location = New-Object System.Drawing.Point(14, 102)
+$maxButton = New-ModernButton -Text 'Maximum Performance' -X 14 -Y 101 -Width 210 -Height 34 -Variant 'Secondary'
 $tweakPowerCard.Controls.Add($maxButton)
 
 $maxButton.Add_Click({
@@ -3066,7 +2899,7 @@ Show-Status "$activePerformancePlan este activ. La priza nu se opreste ecranul s
 Show-Status "$activePerformancePlan este activ. Oprirea automata a ecranului si a PC-ului este dezactivata."
         }
 
-        Refresh-PowerSettingsPage
+        Sync-TweaksPowerState
     }
     catch {
         Show-Status 'Activarea performantei maxime a esuat.'
@@ -3082,8 +2915,7 @@ Show-Status "$activePerformancePlan este activ. Oprirea automata a ecranului si 
 # Recommended Settings (Balanced)
 # ==================================================
 
-$balancedButton = New-ModernButton -Text 'Recommended Settings' -Width 210 -Height 34 -Variant 'Secondary'
-$balancedButton.Location = New-Object System.Drawing.Point(236, 102)
+$balancedButton = New-ModernButton -Text 'Recommended (Balanced)' -X 237 -Y 101 -Width 210 -Height 34 -Variant 'Secondary'
 $tweakPowerCard.Controls.Add($balancedButton)
 
 $balancedButton.Add_Click({
@@ -3114,7 +2946,7 @@ if (Test-HasBattery) {
             }
         }
 
-        Refresh-PowerSettingsPage
+        Sync-TweaksPowerState
         Show-Status 'Planul Balanced si setarile recomandate au fost activate. Rezumatul alimentarii a fost actualizat.'
     }
     catch {
@@ -3128,25 +2960,20 @@ if (Test-HasBattery) {
 })
 
 # ==================================================
-# Never turn off while plugged in
-# ==================================================
-
-# ==================================================
 # Restore Initial Settings
 # ==================================================
 
-$restorePowerButton = New-ModernButton -Text 'Restore Initial Settings' -Width 210 -Height 34 -Variant 'Secondary'
-$restorePowerButton.Location = New-Object System.Drawing.Point(236, 144)
-$tweakPowerCard.Controls.Add($restorePowerButton)
+$script:restorePowerButton = New-ModernButton -Text 'Restore Initial Settings' -X 14 -Y 316 -Width 190 -Height 30 -Variant 'Secondary'
+$tweakPowerCard.Controls.Add($script:restorePowerButton)
 
-$restorePowerButton.Add_Click({
+$script:restorePowerButton.Add_Click({
     try {
         Show-Status 'Se restaureaza setarile initiale...'
 
 $restored = Restore-PowerBackup
 
 if ($restored) {
-            Refresh-PowerSettingsPage
+            Sync-TweaksPowerState
             Show-Status 'Setarile initiale au fost restaurate. Rezumatul alimentarii a fost actualizat.'
         }
         else {
@@ -3168,8 +2995,7 @@ Show-Status 'Nu exista setari salvate de restaurat.'
     }
 })
 
-$powerSaverButton = New-ModernButton -Text 'Power Saver' -Width 220 -Height 34 -Variant 'Secondary'
-$powerSaverButton.Location = New-Object System.Drawing.Point(458, 102)
+$powerSaverButton = New-ModernButton -Text 'Power Saver' -X 460 -Y 101 -Width 210 -Height 34 -Variant 'Secondary'
 $tweakPowerCard.Controls.Add($powerSaverButton)
 
 $powerSaverButton.Add_Click({
@@ -3198,7 +3024,7 @@ $powerSaverButton.Add_Click({
             }
         }
 
-        Refresh-PowerSettingsPage
+        Sync-TweaksPowerState
         Show-Status 'Profilul Power Saver este activ. Poti restaura setarile initiale din aceasta pagina.'
     }
     catch {
@@ -3237,10 +3063,7 @@ function Convert-PowerValueToMinutes {
 }
 
 function Get-HibernationEnabled {
-    $state = Get-ItemProperty `
-        -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' `
-        -Name 'HibernateEnabled' `
-        -ErrorAction SilentlyContinue
+    $state = Get-ItemProperty  -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power'  -Name 'HibernateEnabled'  -ErrorAction SilentlyContinue
     if ($null -eq $state) { return $false }
     return ([int]$state.HibernateEnabled -ne 0)
 }
@@ -3281,13 +3104,6 @@ function New-PowerTimeoutSelector {
     return [PSCustomObject]@{ Label = $caption; Combo = $combo }
 }
 
-$maxButton.Text = 'Maximum Performance'
-$balancedButton.Text = 'Recommended (Balanced)'
-$powerSaverButton.Text = 'Power Saver'
-$restorePowerButton.Text = 'Restore Initial Settings'
-$restorePowerButton.Location = New-Object System.Drawing.Point(14, 316)
-$restorePowerButton.Size = New-Object System.Drawing.Size(190, 30)
-
 $script:powerPlanSummaryLabel = New-Object System.Windows.Forms.Label
 $script:powerPlanSummaryLabel.Location = New-Object System.Drawing.Point(14, 42)
 $script:powerPlanSummaryLabel.Size = New-Object System.Drawing.Size(660, 34)
@@ -3303,13 +3119,6 @@ $profileLabel.Size = New-Object System.Drawing.Size(300, 18)
 $profileLabel.ForeColor = $script:Theme.TextMuted
 $profileLabel.Font = $script:FontSmall
 $tweakPowerCard.Controls.Add($profileLabel)
-$maxButton.Location = New-Object System.Drawing.Point(14, 101)
-$maxButton.Size = New-Object System.Drawing.Size(210, 34)
-$balancedButton.Location = New-Object System.Drawing.Point(237, 101)
-$balancedButton.Size = New-Object System.Drawing.Size(210, 34)
-$powerSaverButton.Location = New-Object System.Drawing.Point(460, 101)
-$powerSaverButton.Size = New-Object System.Drawing.Size(210, 34)
-
 $script:neverAcToggle = New-ToggleSwitch
 $script:neverAcToggle.Location = New-Object System.Drawing.Point(16, 148)
 $tweakPowerCard.Controls.Add($script:neverAcToggle)
@@ -3408,8 +3217,6 @@ function Sync-TweaksPowerState {
         $sleepDc = Convert-PowerValueToMinutes -Value $timeouts.Standby[1]
         $screenSummary = if ($monitorAc -eq 0) { 'Niciodata' } else { "$monitorAc min" }
         $sleepSummary = if ($sleepAc -eq 0) { 'Niciodata' } else { "$sleepAc min" }
-        $dcScreenSummary = ''
-        $dcSleepSummary = ''
         if ($script:hasBattery) {
             $dcScreenSummary = if ($monitorDc -eq 0) { 'Niciodata' } else { "$monitorDc min" }
             $dcSleepSummary = if ($sleepDc -eq 0) { 'Niciodata' } else { "$sleepDc min" }
@@ -3566,12 +3373,9 @@ $script:applyTimeoutsButton.Add_Click({
 function Set-TweaksCardLayout {
     if ($null -eq $tabPerformance) { return }
     $availableWidth = [Math]::Max(360, $tabPerformance.ClientSize.Width - 40)
-    $tweakPowerCard.Location = New-Object System.Drawing.Point(20, 15)
-    $tweakPowerCard.Size = New-Object System.Drawing.Size($availableWidth, 360)
-    $tweakThemeCard.Location = New-Object System.Drawing.Point(20, 385)
-    $tweakThemeCard.Size = New-Object System.Drawing.Size($availableWidth, 310)
-    $tweakMenuCard.Location = New-Object System.Drawing.Point(20, 705)
-    $tweakMenuCard.Size = New-Object System.Drawing.Size($availableWidth, 120)
+    $tweakPowerCard.Width = $availableWidth
+    $tweakThemeCard.Width = $availableWidth
+    $tweakMenuCard.Width = $availableWidth
 
     $summaryWidth = $availableWidth - 42
     $script:powerPlanSummaryLabel.Width = $summaryWidth
@@ -3595,7 +3399,7 @@ function Set-TweaksCardLayout {
     }
     $script:applyTimeoutsButton.Left = $availableWidth - $script:applyTimeoutsButton.Width - 14
     $openPowerSettingsButton.Left = $availableWidth - $openPowerSettingsButton.Width - 14
-    $restorePowerButton.Left = 14
+    $script:restorePowerButton.Left = 14
 
     $tweakThemeCard.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | ForEach-Object {
         if ($_.Width -gt 150) { $_.Width = $availableWidth - $_.Left - 24 }
@@ -3619,10 +3423,7 @@ $form.Add_Shown({
 # 3. Service
 # ==================================================
 
-$tabService = New-ToolkitPage `
-    -PageKey 'Service' `
-    -Title 'Service' `
-    -Subtitle 'Diagnostic si mentenanta Windows.'
+$tabService = New-ToolkitPage  -PageKey 'Service'  -Title 'Service'  -Subtitle 'Diagnostic si mentenanta Windows.'
 
 $serviceDiagnosticCard = New-CardPanel -Title 'Verificari si reparare' -X 20 -Y 15 -Width 700 -Height 240
 $tabService.Controls.Add($serviceDiagnosticCard)
@@ -3634,6 +3435,25 @@ $serviceInfoLabel.Size = New-Object System.Drawing.Size(670, 34)
 $serviceInfoLabel.Font = $script:FontSmall
 $serviceInfoLabel.ForeColor = $script:Theme.TextMuted
 $serviceDiagnosticCard.Controls.Add($serviceInfoLabel)
+
+function Reset-ServiceExecutionState {
+    if ($null -ne $script:servicePowerShell) {
+        $script:servicePowerShell.Dispose()
+        $script:servicePowerShell = $null
+    }
+    if ($null -ne $script:serviceRunspace) {
+        $script:serviceRunspace.Dispose()
+        $script:serviceRunspace = $null
+    }
+    if ($null -ne $script:serviceInput) {
+        $script:serviceInput.Dispose()
+        $script:serviceInput = $null
+    }
+    if ($null -ne $script:serviceOutput) {
+        $script:serviceOutput.Dispose()
+        $script:serviceOutput = $null
+    }
+}
 
 function Start-ServiceCheck {
     param(
@@ -3695,35 +3515,20 @@ catch {
         $powerShell = [System.Management.Automation.PowerShell]::Create()
         $powerShell.Runspace = $runspace
         $null = $powerShell.AddScript($runner).AddArgument($CommandScript)
-        $input = New-Object 'System.Management.Automation.PSDataCollection[System.Management.Automation.PSObject]'
-        $input.Complete()
+        $inputCollection = New-Object 'System.Management.Automation.PSDataCollection[System.Management.Automation.PSObject]'
+        $inputCollection.Complete()
         $output = New-Object 'System.Management.Automation.PSDataCollection[System.Management.Automation.PSObject]'
         $script:servicePowerShell = $powerShell
         $script:serviceRunspace = $runspace
-        $script:serviceInput = $input
+        $script:serviceInput = $inputCollection
         $script:serviceOutput = $output
         $script:serviceOutputIndex = 0
-        $script:serviceAsyncHandle = $powerShell.BeginInvoke($input, $output)
+        $script:serviceAsyncHandle = $powerShell.BeginInvoke($inputCollection, $output)
         $script:serviceLogTimer.Start()
         Show-Status "$Title ruleaza in fundal."
     }
     catch {
-        if ($script:servicePowerShell) {
-            $script:servicePowerShell.Dispose()
-            $script:servicePowerShell = $null
-        }
-        if ($script:serviceRunspace) {
-            $script:serviceRunspace.Dispose()
-            $script:serviceRunspace = $null
-        }
-        if ($script:serviceInput) {
-            $script:serviceInput.Dispose()
-            $script:serviceInput = $null
-        }
-        if ($script:serviceOutput) {
-            $script:serviceOutput.Dispose()
-            $script:serviceOutput = $null
-        }
+        Reset-ServiceExecutionState
         Set-ProgressValue -Percent 0 -Label "$Title - eroare la pornire"
         Show-Status "Nu s-a putut porni $Title."
         [System.Windows.Forms.MessageBox]::Show(
@@ -3732,6 +3537,17 @@ catch {
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error
         ) | Out-Null
+    }
+}
+
+function Update-ServiceLogOutput {
+    while ($script:serviceOutputIndex -lt $script:serviceOutput.Count) {
+        $entry = $script:serviceOutput[$script:serviceOutputIndex]
+        $script:serviceOutputIndex++
+        $script:serviceLogTextBox.AppendText(([string]$entry) + [Environment]::NewLine)
+        $script:serviceLogTextBox.SelectionStart = $script:serviceLogTextBox.TextLength
+        $script:serviceLogTextBox.ScrollToCaret()
+        Set-ProgressValue -Percent 50 -Label "$($script:serviceAsyncTitle) - in curs"
     }
 }
 
@@ -3782,27 +3598,24 @@ function Show-ServiceLogWindow {
         $closeButton.Add_Click({ $script:serviceLogForm.Hide() })
         $script:serviceLogForm.Controls.Add($closeButton)
 
+        $script:serviceLogForm.Add_FormClosing({
+            param($logForm, $closeArgs)
+            if ($closeArgs.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing) {
+                $closeArgs.Cancel = $true
+                $logForm.Hide()
+            }
+        })
+
         $script:serviceLogTimer = New-Object System.Windows.Forms.Timer
         $script:serviceLogTimer.Interval = 150
         $script:serviceLogTimer.Add_Tick({
             if ($null -eq $script:servicePowerShell) { return }
-            while ($script:serviceOutputIndex -lt $script:serviceOutput.Count) {
-                $entry = $script:serviceOutput[$script:serviceOutputIndex]
-                $script:serviceOutputIndex++
-                $script:serviceLogTextBox.AppendText(([string]$entry) + [Environment]::NewLine)
-                $script:serviceLogTextBox.SelectionStart = $script:serviceLogTextBox.TextLength
-                $script:serviceLogTextBox.ScrollToCaret()
-                Set-ProgressValue -Percent 50 -Label "$($script:serviceAsyncTitle) - in curs"
-            }
+            Update-ServiceLogOutput
 
             if ($script:serviceAsyncHandle.IsCompleted) {
                 try {
                     $null = $script:servicePowerShell.EndInvoke($script:serviceAsyncHandle)
-                    while ($script:serviceOutputIndex -lt $script:serviceOutput.Count) {
-                        $entry = $script:serviceOutput[$script:serviceOutputIndex]
-                        $script:serviceOutputIndex++
-                        $script:serviceLogTextBox.AppendText(([string]$entry) + [Environment]::NewLine)
-                    }
+                    Update-ServiceLogOutput
                     if ($script:servicePowerShell.Streams.Error.Count -gt 0) {
                         foreach ($errorRecord in $script:servicePowerShell.Streams.Error) {
                             $script:serviceLogTextBox.AppendText(('EROARE: {0}' -f $errorRecord) + [Environment]::NewLine)
@@ -3825,14 +3638,7 @@ function Show-ServiceLogWindow {
                 }
                 finally {
                     $script:serviceLogTimer.Stop()
-                    $script:servicePowerShell.Dispose()
-                    $script:servicePowerShell = $null
-                    $script:serviceRunspace.Dispose()
-                    $script:serviceRunspace = $null
-                    $script:serviceInput.Dispose()
-                    $script:serviceInput = $null
-                    $script:serviceOutput.Dispose()
-                    $script:serviceOutput = $null
+                    Reset-ServiceExecutionState
                     $script:serviceLogTextBox.SelectionStart = $script:serviceLogTextBox.TextLength
                     $script:serviceLogTextBox.ScrollToCaret()
                 }
@@ -3851,20 +3657,14 @@ $dismButton = New-ModernButton -Text 'Reparare Windows (DISM)' -Width 320 -Heigh
 $dismButton.Location = New-Object System.Drawing.Point(14, 82)
 $serviceDiagnosticCard.Controls.Add($dismButton)
 $dismButton.Add_Click({
-    Start-ServiceCheck `
-        -Title 'DISM RestoreHealth' `
-        -CommandScript '& dism.exe /Online /Cleanup-Image /RestoreHealth; if ($LASTEXITCODE -ne 0) { throw "DISM s-a incheiat cu codul $LASTEXITCODE." }' `
-        -Confirmation 'DISM va verifica si repara imaginea Windows folosind Windows Update. Poate dura mult. Continui?'
+    Start-ServiceCheck  -Title 'DISM RestoreHealth'  -CommandScript '& dism.exe /Online /Cleanup-Image /RestoreHealth; if ($LASTEXITCODE -ne 0) { throw "DISM s-a incheiat cu codul $LASTEXITCODE." }'  -Confirmation 'DISM va verifica si repara imaginea Windows folosind Windows Update. Poate dura mult. Continui?'
 })
 
 $sfcButton = New-ModernButton -Text 'Verificare fisiere (SFC)' -Width 320 -Height 34 -Variant 'Secondary'
 $sfcButton.Location = New-Object System.Drawing.Point(360, 82)
 $serviceDiagnosticCard.Controls.Add($sfcButton)
 $sfcButton.Add_Click({
-    Start-ServiceCheck `
-        -Title 'SFC Scannow' `
-        -CommandScript '& sfc.exe /scannow; if ($LASTEXITCODE -ne 0) { throw "SFC s-a incheiat cu codul $LASTEXITCODE." }' `
-        -Confirmation 'SFC va verifica si incerca sa repare fisierele de sistem Windows. Operatiunea poate dura. Continui?'
+    Start-ServiceCheck  -Title 'SFC Scannow'  -CommandScript '& sfc.exe /scannow; if ($LASTEXITCODE -ne 0) { throw "SFC s-a incheiat cu codul $LASTEXITCODE." }'  -Confirmation 'SFC va verifica si incerca sa repare fisierele de sistem Windows. Operatiunea poate dura. Continui?'
 })
 
 $diskCheckButton = New-ModernButton -Text 'Verificare disc (CHKDSK)' -Width 320 -Height 34 -Variant 'Secondary'
@@ -3873,10 +3673,7 @@ $serviceDiagnosticCard.Controls.Add($diskCheckButton)
 $diskCheckButton.Add_Click({
     $systemDriveForCheck = $env:SystemDrive
     $diskCommand = '& chkdsk.exe "{0}" /scan; if ($LASTEXITCODE -ne 0) {{ throw "CHKDSK s-a incheiat cu codul $LASTEXITCODE." }}' -f $systemDriveForCheck
-    Start-ServiceCheck `
-        -Title 'CHKDSK Scan' `
-        -CommandScript $diskCommand `
-        -Confirmation "CHKDSK va scana discul $systemDriveForCheck online fara reparare automata sau programare la repornire. Continui?"
+    Start-ServiceCheck  -Title 'CHKDSK Scan'  -CommandScript $diskCommand  -Confirmation "CHKDSK va scana discul $systemDriveForCheck online fara reparare automata sau programare la repornire. Continui?"
 })
 
 $windowsUpdateButton = New-ModernButton -Text 'Verificare Windows Update' -Width 320 -Height 34 -Variant 'Secondary'
@@ -3893,10 +3690,7 @@ for ($index = 0; $index -lt $result.Updates.Count; $index++) {
     Write-Host ("- {0}" -f $result.Updates.Item($index).Title)
 }
 '@
-    Start-ServiceCheck `
-        -Title 'Windows Update' `
-        -CommandScript $updateSearchScript `
-        -Confirmation 'Se va cauta actualizari Windows disponibile, fara a le instala. Continui?'
+    Start-ServiceCheck  -Title 'Windows Update'  -CommandScript $updateSearchScript  -Confirmation 'Se va cauta actualizari Windows disponibile, fara a le instala. Continui?'
 })
 
 $wingetListButton = New-ModernButton -Text 'Aplicatii instalate (winget)' -Width 320 -Height 34 -Variant 'Secondary'
@@ -3915,10 +3709,7 @@ $wingetListButton.Add_Click({
     }
 
     $wingetListScript = '& winget.exe list --accept-source-agreements; if ($LASTEXITCODE -ne 0) { throw "winget list s-a incheiat cu codul $LASTEXITCODE." }'
-    Start-ServiceCheck `
-        -Title 'Aplicatii instalate' `
-        -CommandScript $wingetListScript `
-        -Confirmation 'Se va afisa lista aplicatiilor instalate recunoscute de winget. Continui?'
+    Start-ServiceCheck  -Title 'Aplicatii instalate'  -CommandScript $wingetListScript  -Confirmation 'Se va afisa lista aplicatiilor instalate recunoscute de winget. Continui?'
 })
 
 $serviceNoteLabel = New-Object System.Windows.Forms.Label
@@ -4145,12 +3936,7 @@ $serviceGroupIndex = 0
 foreach ($groupDefinition in $serviceActionGroups) {
     $column = $serviceGroupIndex % 2
     $groupHeight = 50 + ($groupDefinition.Actions.Count * 38)
-    $card = New-CardPanel `
-        -Title $groupDefinition.Title `
-        -X (20 + ($column * 360)) `
-        -Y $serviceGroupColumnTops[$column] `
-        -Width 340 `
-        -Height $groupHeight
+    $card = New-CardPanel  -Title $groupDefinition.Title  -X (20 + ($column * 360))  -Y $serviceGroupColumnTops[$column]  -Width 340  -Height $groupHeight
     $tabService.Controls.Add($card)
 
     for ($actionIndex = 0; $actionIndex -lt $groupDefinition.Actions.Count; $actionIndex++) {
@@ -4164,22 +3950,14 @@ foreach ($groupDefinition in $serviceActionGroups) {
         $button.Add_Click({
             $selectedAction = $buttonAction
             if ($selectedAction.CommandScript) {
-                Start-ServiceCheck `
-                    -Title $selectedAction.Title `
-                    -CommandScript $selectedAction.CommandScript `
-                    -Confirmation $selectedAction.Confirmation
+                Start-ServiceCheck  -Title $selectedAction.Title  -CommandScript $selectedAction.CommandScript  -Confirmation $selectedAction.Confirmation
             }
             else {
                 $launchArguments = @()
                 if ($selectedAction.LaunchArguments) {
                     $launchArguments = $selectedAction.LaunchArguments
                 }
-                Start-ServiceUtility `
-                    -Title $selectedAction.Title `
-                    -FilePath $selectedAction.LaunchPath `
-                    -Confirmation $selectedAction.Confirmation `
-                    -ArgumentList $launchArguments `
-                    -RequiresConfirmation:($selectedAction.RequiresConfirmation -eq $true)
+                Start-ServiceUtility  -Title $selectedAction.Title  -FilePath $selectedAction.LaunchPath  -Confirmation $selectedAction.Confirmation  -ArgumentList $launchArguments  -RequiresConfirmation:($selectedAction.RequiresConfirmation -eq $true)
             }
         }.GetNewClosure())
     }
@@ -4187,10 +3965,7 @@ foreach ($groupDefinition in $serviceActionGroups) {
     $serviceGroupIndex++
 }
 
-$tabAppService = New-ToolkitPage `
-    -PageKey 'AppService' `
-    -Title 'App Service' `
-    -Subtitle 'Instaleaza, actualizeaza, repara sau elimina aplicatii.'
+$tabAppService = New-ToolkitPage  -PageKey 'AppService'  -Title 'App Service'  -Subtitle 'Instaleaza, actualizeaza, repara sau elimina aplicatii.'
 
 $appServiceInfo = New-Object System.Windows.Forms.Label
 $appServiceInfo.Text = 'Selecteaza aplicatiile dorite; actiunile din bara de jos se aplica numai selectiei.'
@@ -4233,7 +4008,7 @@ $serviceAppList = @(
     [PSCustomObject]@{ Name = 'Rescuezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Rescuezilla'); Kind = 'DownloadPage'; Url = 'https://rescuezilla.com/download.html'; Description = 'Imagine bootabila pentru backup, clonare de discuri si recuperare de date. Se ruleaza de pe un stick USB.' },
     [PSCustomObject]@{ Name = 'Clonezilla'; Id = ''; Architecture = ''; CleanupPaths = @('Clonezilla'); Kind = 'DownloadPage'; Url = 'https://clonezilla.org/downloads.php'; Description = 'Clonare open-source pe parti utilizate sau sector cu sector, cu interfață text. Se ruleaza de pe USB/CD.' }
 )
-$serviceAppChecks = @()
+$script:serviceAppChecks = @()
 $serviceCategoryMap = @{
     'Monitorizare hardware' = @('Hard Disk Sentinel Standard', 'CrystalDiskInfo', 'HWiNFO', 'CPU-Z', 'GPU-Z', 'CrystalDiskMark')
     'Diagnostic & recuperare' = @('Rufus', 'Revo Uninstaller', 'BlueScreenView', 'MemTest86+', 'Rescuezilla', 'Clonezilla')
@@ -4248,9 +4023,8 @@ foreach ($serviceCategory in $serviceCategoryMap.Keys) {
     }
 }
 
-$serviceSelectAllButton = New-ModernButton -Text 'Select All' -Width 96 -Height 34 -Variant 'Secondary'
+$serviceSelectAllButton = New-ModernButton -Text 'Select All' -Width 90 -Height 34 -Variant 'Secondary'
 $serviceSelectAllButton.Location = New-Object System.Drawing.Point(510, 10)
-$serviceSelectAllButton.Width = 90
 $tabAppService.Controls.Add($serviceSelectAllButton)
 $serviceSelectionCountLabel = New-Object System.Windows.Forms.Label
 $serviceSelectionCountLabel.Text = "0 / $($serviceAppList.Count) selectate"
@@ -4289,7 +4063,7 @@ foreach ($category in $serviceCategoryLayout) {
         $check.Add_MouseLeave({
             $descriptionLabel.Text = 'Treci cu mouse-ul peste o aplicatie pentru a vedea ce face.'
         }.GetNewClosure())
-        $serviceAppChecks += $check
+        $script:serviceAppChecks += $check
         $categoryChecks += $check
     }
 
@@ -4301,15 +4075,13 @@ foreach ($category in $serviceCategoryLayout) {
     }
     $serviceCategoryTop[$category.Column] += $cardHeight + 12
 }
-$script:serviceAppChecks = $serviceAppChecks
-
 function Update-ServiceAppSelectionFooter {
     $selectedCount = @($script:serviceAppChecks | Where-Object { $_.Checked }).Count
     $serviceSelectionCountLabel.Text = "$selectedCount / $($script:serviceAppChecks.Count) selectate"
     $serviceSelectAllButton.Text = if ($selectedCount -eq $script:serviceAppChecks.Count) { 'Deselect All' } else { 'Select All' }
 }
 
-foreach ($checkBox in $serviceAppChecks) {
+foreach ($checkBox in $script:serviceAppChecks) {
     $checkBox.Add_CheckedChanged({ Update-ServiceAppSelectionFooter })
 }
 $serviceSelectAllButton.Add_Click({
@@ -4320,24 +4092,7 @@ $serviceSelectAllButton.Add_Click({
     Update-ServiceAppSelectionFooter
 })
 
-function Set-ServiceAppCategoryCardLayout {
-    $pageWidth = $tabAppService.ClientSize.Width
-    if ($pageWidth -le 0) {
-        $pageWidth = $form.ClientSize.Width - $sidebarPanel.Width
-    }
-    $cardWidth = [Math]::Max(280, [int][Math]::Floor(($pageWidth - 60) / 2))
-    foreach ($cardInfo in $script:serviceAppCategoryCards) {
-        $cardInfo.Panel.Left = 20 + ($cardInfo.Column * ($cardWidth + 20))
-        $cardInfo.Panel.Width = $cardWidth
-        $cardInfo.Panel.Controls[0].Width = $cardWidth - 28
-        $cardInfo.Panel.Controls[1].Width = $cardWidth - 28
-        foreach ($checkBox in $cardInfo.Checks) {
-            $checkBox.Width = $cardWidth - 28
-        }
-    }
-}
-$tabAppService.Add_Resize({ Set-ServiceAppCategoryCardLayout })
-Set-ServiceAppCategoryCardLayout
+$tabAppService.Add_Resize({ Set-CategoryCardLayout -Page $tabAppService -Cards $script:serviceAppCategoryCards })
 Update-ServiceAppSelectionFooter
 
 function Get-ServiceAppCleanupAliases {
@@ -4560,7 +4315,7 @@ function Invoke-AppServiceWingetQuery {
         [string]$Operation
     )
 
-    $wingetPath = Ensure-WingetAvailable
+    $wingetPath = Initialize-Winget
     Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
     $wingetResult = Invoke-WingetProcess -Path $wingetPath -Arguments $Arguments
@@ -4610,9 +4365,7 @@ function Get-ServiceAppWingetPackageCleanupCandidates {
         return @()
     }
 
-    $packagesRoot = Join-Path `
-        -Path $env:LOCALAPPDATA `
-        -ChildPath 'Microsoft\WinGet\Packages'
+    $packagesRoot = Join-Path  -Path $env:LOCALAPPDATA  -ChildPath 'Microsoft\WinGet\Packages'
     if (-not (Test-Path -LiteralPath $packagesRoot -PathType Container)) {
         return @()
     }
@@ -4640,13 +4393,21 @@ function Get-ServiceAppWingetPackageCleanupCandidates {
     return @($candidates | Sort-Object Path -Unique)
 }
 
+function Get-ServiceAppWingetPackageCleanupMessage {
+    param(
+        [Parameter(Mandatory = $true)]
+        [psobject]$App
+    )
+
+    if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $App).Count -eq 0) {
+        return $null
+    }
+    return "$($App.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
+}
+
 function Get-AppServiceWingetSnapshot {
-    $installedQuery = Invoke-AppServiceWingetQuery `
-        -Arguments @('list', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') `
-        -Operation 'Se verifica aplicatiile instalate'
-    $upgradeQuery = Invoke-AppServiceWingetQuery `
-        -Arguments @('list', '--upgrade-available', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity') `
-        -Operation 'Se verifica actualizarile disponibile'
+    $installedQuery = Invoke-AppServiceWingetQuery  -Arguments @('list', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')  -Operation 'Se verifica aplicatiile instalate'
+    $upgradeQuery = Invoke-AppServiceWingetQuery  -Arguments @('list', '--upgrade-available', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')  -Operation 'Se verifica actualizarile disponibile'
 
     return [PSCustomObject]@{
         InstalledOutput = [string[]]$installedQuery.Output
@@ -4699,11 +4460,7 @@ function Remove-ServiceAppRemnants {
                 throw 'Folderul contine un junction sau link simbolic; stergerea recursiva a fost oprita.'
             }
 
-            Remove-Item `
-                -LiteralPath $candidate.Path `
-                -Recurse `
-                -Force `
-                -ErrorAction Stop
+            Remove-Item  -LiteralPath $candidate.Path  -Recurse  -Force  -ErrorAction Stop
 
             if (Test-Path -LiteralPath $candidate.Path) {
                 throw 'Calea exista in continuare dupa stergere.'
@@ -4753,7 +4510,7 @@ function Invoke-AppServiceWinget {
         [string]$Operation
     )
 
-    $wingetPath = Ensure-WingetAvailable
+    $wingetPath = Initialize-Winget
 
     Set-ProgressDetail -Label $Operation
     Show-Status "$Operation..."
@@ -4770,15 +4527,15 @@ function Invoke-AppServiceWinget {
 
 function Get-SelectedServiceApps {
     return @(
-        $serviceAppChecks |
+        $script:serviceAppChecks |
             Where-Object { $_.Checked } |
             ForEach-Object { $_.Tag }
     )
 }
 
-$appServiceInstallButton = New-ModernButton -Text 'Install' -Width 90 -Height 38 -Variant 'Primary'
-$appServiceInstallButton.Location = New-Object System.Drawing.Point(0, 9)
-$script:footerAppServicePanel.Controls.Add($appServiceInstallButton)
+$script:appServiceInstallButton = New-ModernButton -Text 'Install' -Width 90 -Height 38 -Variant 'Primary'
+$script:appServiceInstallButton.Location = New-Object System.Drawing.Point(0, 9)
+$script:footerAppServicePanel.Controls.Add($script:appServiceInstallButton)
 
 function Set-AppServiceActionsEnabled {
     param(
@@ -4799,7 +4556,7 @@ function Set-AppServiceActionsEnabled {
     }
 }
 
-$appServiceInstallButton.Add_Click({
+$script:appServiceInstallButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
         [System.Windows.Forms.MessageBox]::Show(
@@ -4820,7 +4577,7 @@ $appServiceInstallButton.Add_Click({
         if ($wingetApps.Count -gt 0) {
             try {
                 Set-ProgressDetail -Label 'Verificare WinGet'
-                Ensure-WingetAvailable | Out-Null
+                Initialize-Winget | Out-Null
             }
             catch {
                 $wingetReady = $false
@@ -4842,22 +4599,18 @@ $appServiceInstallButton.Add_Click({
                     $failed += "$($app.Name): $($_.Exception.Message)"
                 }
                 $completedCount++
-                Complete-ProgressStep -Label $app.Name
+                Complete-ProgressStep
                 continue
             }
             if (-not $wingetReady) {
                 $completedCount++
-                Complete-ProgressStep -Label "$($app.Name) - omisa, WinGet indisponibil"
+                Complete-ProgressStep
                 continue
             }
 
             try {
                 $failureReason = $null
-                if (Install-WingetPackage `
-                    -Id $app.Id `
-                    -Name $app.Name `
-                    -Architecture $app.Architecture `
-                    -FailureReason ([ref]$failureReason)) {
+                if (Install-WingetPackage  -Id $app.Id  -Name $app.Name  -Architecture $app.Architecture  -FailureReason ([ref]$failureReason)) {
                     $installedApps += $app.Name
                 }
                 else {
@@ -4868,7 +4621,7 @@ $appServiceInstallButton.Add_Click({
                 $failed += "$($app.Name): $($_.Exception.Message)"
             }
             $completedCount++
-            Complete-ProgressStep -Label $app.Name
+            Complete-ProgressStep
         }
 
         Complete-ProgressSequence
@@ -4897,15 +4650,17 @@ $appServiceInstallButton.Add_Click({
         ) | Out-Null
     }
     finally {
-        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        if ($script:progressSequence) {
+            Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        }
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
-$appServiceCheckUpdatesButton = New-ModernButton -Text 'Check Updates' -Width 100 -Height 38 -Variant 'Secondary'
-$appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(95, 9)
-$script:footerAppServicePanel.Controls.Add($appServiceCheckUpdatesButton)
-$appServiceCheckUpdatesButton.Add_Click({
+$script:appServiceCheckUpdatesButton = New-ModernButton -Text 'Check Updates' -Width 100 -Height 38 -Variant 'Secondary'
+$script:appServiceCheckUpdatesButton.Location = New-Object System.Drawing.Point(95, 9)
+$script:footerAppServicePanel.Controls.Add($script:appServiceCheckUpdatesButton)
+$script:appServiceCheckUpdatesButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
         [System.Windows.Forms.MessageBox]::Show(
@@ -4926,19 +4681,20 @@ $appServiceCheckUpdatesButton.Add_Click({
         foreach ($app in @($selectedApps | Where-Object { $_.Kind -eq 'DownloadPage' })) {
             Set-ProgressDetail -Label "Verificare manuala: $($app.Name)"
             $results += "$($app.Name): gestionare manuala; nu poate fi verificata prin winget."
-            Complete-ProgressStep -Label "$($app.Name) - manual"
+            Complete-ProgressStep
         }
 
         if ($wingetApps.Count -gt 0) {
             Set-ProgressDetail -Label 'Citire lista aplicatiilor instalate si actualizarilor'
             $snapshot = Get-AppServiceWingetSnapshot
-            Complete-ProgressStep -Label 'Lista aplicatiilor instalate'
-            Complete-ProgressStep -Label 'Lista actualizarilor disponibile'
+            Complete-ProgressStep
+            Complete-ProgressStep
             foreach ($app in $wingetApps) {
                 Set-ProgressDetail -Label "Verificare: $($app.Name)"
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
-                    if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
-                        $results += "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
+                    $cleanupMessage = Get-ServiceAppWingetPackageCleanupMessage -App $app
+                    if ($cleanupMessage) {
+                        $results += $cleanupMessage
                     }
                     else {
                         $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
@@ -4951,12 +4707,12 @@ $appServiceCheckUpdatesButton.Add_Click({
                 else {
                     $results += "$($app.Name): este la zi."
                 }
-                Complete-ProgressStep -Label $app.Name
+                Complete-ProgressStep
             }
         }
 
         Complete-ProgressSequence
-        Show-Status "Check Updates: $updatesAvailable actualizari disponibile pentru selectia curenta."
+        Show-Status "Check Updates: $updatesAvailable   actualizari disponibile pentru selectia curenta."
         [System.Windows.Forms.MessageBox]::Show(
             ($results -join [Environment]::NewLine),
             'App Service - Actualizari pentru selectia curenta',
@@ -4975,15 +4731,17 @@ $appServiceCheckUpdatesButton.Add_Click({
         ) | Out-Null
     }
     finally {
-        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        if ($script:progressSequence) {
+            Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        }
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
-$appServiceUpdateAllButton = New-ModernButton -Text 'Update All' -Width 95 -Height 38 -Variant 'Secondary'
-$appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(200, 9)
-$script:footerAppServicePanel.Controls.Add($appServiceUpdateAllButton)
-$appServiceUpdateAllButton.Add_Click({
+$script:appServiceUpdateAllButton = New-ModernButton -Text 'Update All' -Width 95 -Height 38 -Variant 'Secondary'
+$script:appServiceUpdateAllButton.Location = New-Object System.Drawing.Point(200, 9)
+$script:footerAppServicePanel.Controls.Add($script:appServiceUpdateAllButton)
+$script:appServiceUpdateAllButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
         [System.Windows.Forms.MessageBox]::Show(
@@ -5016,36 +4774,35 @@ $appServiceUpdateAllButton.Add_Click({
         foreach ($app in @($selectedApps | Where-Object { $_.Kind -eq 'DownloadPage' })) {
             Set-ProgressDetail -Label "Omitere manuala: $($app.Name)"
             $results += "$($app.Name): descarcare/manual; omisa."
-            Complete-ProgressStep -Label "$($app.Name) - manual"
+            Complete-ProgressStep
         }
 
         if ($wingetApps.Count -gt 0) {
             Set-ProgressDetail -Label 'Citire lista instalata si actualizari'
             $snapshot = Get-AppServiceWingetSnapshot
-            Complete-ProgressStep -Label 'Lista aplicatiilor instalate'
-            Complete-ProgressStep -Label 'Lista actualizarilor disponibile'
+            Complete-ProgressStep
+            Complete-ProgressStep
             foreach ($app in $wingetApps) {
                 Set-ProgressDetail -Label "Verificare actualizare: $($app.Name)"
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.InstalledOutput -Id $app.Id)) {
-                    if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
-                        $results += "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
+                    $cleanupMessage = Get-ServiceAppWingetPackageCleanupMessage -App $app
+                    if ($cleanupMessage) {
+                        $results += $cleanupMessage
                     }
                     else {
                         $results += "$($app.Name): nu este instalata sau nu este recunoscuta de winget."
                     }
-                    Complete-ProgressStep -Label "$($app.Name) - neinstalata"
+                    Complete-ProgressStep
                     continue
                 }
                 if (-not (Test-AppServiceWingetOutputContainsId -Output $snapshot.UpgradeOutput -Id $app.Id)) {
                     $results += "$($app.Name): este deja la zi."
-                    Complete-ProgressStep -Label "$($app.Name) - la zi"
+                    Complete-ProgressStep
                     continue
                 }
 
                 try {
-                    $exitCode = Invoke-AppServiceWinget `
-                        -Arguments @('upgrade', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
-                        -Operation "Se actualizeaza $($app.Name)"
+                    $exitCode = Invoke-AppServiceWinget  -Arguments @('upgrade', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity')  -Operation "Se actualizeaza $($app.Name)"
                     $updated++
                     $restartNote = if ($exitCode -eq 3010) { ' (este necesara repornirea)' } else { '' }
                     $results += "$($app.Name): actualizata$restartNote."
@@ -5055,7 +4812,7 @@ $appServiceUpdateAllButton.Add_Click({
                     $failed += $message
                     $results += $message
                 }
-                Complete-ProgressStep -Label $app.Name
+                Complete-ProgressStep
             }
         }
 
@@ -5084,15 +4841,17 @@ $appServiceUpdateAllButton.Add_Click({
         ) | Out-Null
     }
     finally {
-        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        if ($script:progressSequence) {
+            Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        }
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
-$appServiceRepairButton = New-ModernButton -Text 'Repair' -Width 80 -Height 38 -Variant 'Secondary'
-$appServiceRepairButton.Location = New-Object System.Drawing.Point(300, 9)
-$script:footerAppServicePanel.Controls.Add($appServiceRepairButton)
-$appServiceRepairButton.Add_Click({
+$script:appServiceRepairButton = New-ModernButton -Text 'Repair' -Width 80 -Height 38 -Variant 'Secondary'
+$script:appServiceRepairButton.Location = New-Object System.Drawing.Point(300, 9)
+$script:footerAppServicePanel.Controls.Add($script:appServiceRepairButton)
+$script:appServiceRepairButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
         [System.Windows.Forms.MessageBox]::Show(
@@ -5125,20 +4884,18 @@ $appServiceRepairButton.Add_Click({
             if ($app.Kind -eq 'DownloadPage') {
                 $manualOnly++
                 $results += "$($app.Name): manual/bootabila; repararea nu este gestionata de winget."
-                Complete-ProgressStep -Label "$($app.Name) - manual"
+                Complete-ProgressStep
                 continue
             }
-            if (@(Get-ServiceAppWingetPackageCleanupCandidates -App $app).Count -gt 0) {
-                $message = "$($app.Name): winget nu recunoaste instalarea, dar exista un folder ramas al pachetului. Foloseste Uninstall pentru curatare, apoi Install."
-                $failed += $message
-                $results += $message
-                Complete-ProgressStep -Label "$($app.Name) - nerecunoscuta"
+            $cleanupMessage = Get-ServiceAppWingetPackageCleanupMessage -App $app
+            if ($cleanupMessage) {
+                $failed += $cleanupMessage
+                $results += $cleanupMessage
+                Complete-ProgressStep
                 continue
             }
             try {
-                $exitCode = Invoke-AppServiceWinget `
-                    -Arguments @('repair', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') `
-                    -Operation "Se repara $($app.Name)"
+                $exitCode = Invoke-AppServiceWinget  -Arguments @('repair', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity')  -Operation "Se repara $($app.Name)"
                 $repaired++
                 $restartNote = if ($exitCode -eq 3010) { ' (este necesara repornirea)' } else { '' }
                 $results += "$($app.Name): reparare terminata$restartNote."
@@ -5148,7 +4905,7 @@ $appServiceRepairButton.Add_Click({
                 $failed += $message
                 $results += $message
             }
-            Complete-ProgressStep -Label $app.Name
+            Complete-ProgressStep
         }
         Complete-ProgressSequence
         Show-Status "Repair: $repaired reparate, $manualOnly manuale, $($failed.Count) esuate."
@@ -5165,15 +4922,17 @@ $appServiceRepairButton.Add_Click({
         ) | Out-Null
     }
     finally {
-        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        if ($script:progressSequence) {
+            Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        }
         Set-AppServiceActionsEnabled -Enabled $true
     }
 })
 
-$appServiceUninstallButton = New-ModernButton -Text 'Uninstall' -Width 95 -Height 38 -Variant 'Danger'
-$appServiceUninstallButton.Location = New-Object System.Drawing.Point(385, 9)
-$script:footerAppServicePanel.Controls.Add($appServiceUninstallButton)
-$appServiceUninstallButton.Add_Click({
+$script:appServiceUninstallButton = New-ModernButton -Text 'Uninstall' -Width 95 -Height 38 -Variant 'Danger'
+$script:appServiceUninstallButton.Location = New-Object System.Drawing.Point(385, 9)
+$script:footerAppServicePanel.Controls.Add($script:appServiceUninstallButton)
+$script:appServiceUninstallButton.Add_Click({
     $selectedApps = @(Get-SelectedServiceApps)
     if ($selectedApps.Count -eq 0) {
         [System.Windows.Forms.MessageBox]::Show(
@@ -5219,14 +4978,12 @@ $appServiceUninstallButton.Add_Click({
             Set-ProgressDetail -Label "Dezinstalare: $($app.Name)"
             if ($app.Kind -eq 'DownloadPage') {
                 $results += "$($app.Name): descarcare/manuala; dezinstalarea trebuie facuta manual."
-                Complete-ProgressStep -Label "$($app.Name) - manual"
+                Complete-ProgressStep
                 continue
             }
 
             try {
-                Invoke-AppServiceWinget `
-                    -Arguments @('uninstall', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--purge', '--accept-source-agreements', '--disable-interactivity') `
-                    -Operation "Se dezinstaleaza $($app.Name)" | Out-Null
+                Invoke-AppServiceWinget  -Arguments @('uninstall', '--id', $app.Id, '--exact', '--source', 'winget', '--silent', '--purge', '--accept-source-agreements', '--disable-interactivity')  -Operation "Se dezinstaleaza $($app.Name)" | Out-Null
                 $uninstalledApps += $app
             }
             catch {
@@ -5257,7 +5014,7 @@ $appServiceUninstallButton.Add_Click({
                     $results += $message
                 }
             }
-            Complete-ProgressStep -Label $app.Name
+            Complete-ProgressStep
         }
 
         foreach ($app in $wingetApps) {
@@ -5278,7 +5035,7 @@ $appServiceUninstallButton.Add_Click({
                     $results += "$($app.Name): dezinstalata; unele urme nu au putut fi sterse ($($cleanup.Failures.Count) erori)."
                 }
             }
-            Complete-ProgressStep -Label "$($app.Name) - curatare"
+            Complete-ProgressStep
         }
 
         Complete-ProgressSequence
@@ -5311,10 +5068,7 @@ $appServiceUninstallButton.Add_Click({
     }
 })
 
-$tabActivation = New-ToolkitPage `
-    -PageKey 'WindowsOffice' `
-    -Title 'Windows / Office' `
-    -Subtitle 'Instalare Office si instrumente Windows.'
+$tabActivation = New-ToolkitPage  -PageKey 'WindowsOffice'  -Title 'Windows / Office'  -Subtitle 'Instalare Office si instrumente Windows.'
 
 $activationCard = New-CardPanel -Title 'Windows / Office' -X 20 -Y 15 -Width 700 -Height 175
 $tabActivation.Controls.Add($activationCard)
@@ -5419,15 +5173,26 @@ function New-OfficeInstallConfiguration {
     return $configuration
 }
 
+function Test-MicrosoftAuthenticodeSignature {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath
+    )
+
+    $signature = Get-AuthenticodeSignature -FilePath $FilePath -ErrorAction Stop
+    return (
+        $signature.Status -eq [System.Management.Automation.SignatureStatus]::Valid -and
+        $signature.SignerCertificate.Subject -match 'Microsoft Corporation'
+    )
+}
+
 function Install-OfficeEdition {
     param(
         [Parameter(Mandatory = $true)]
         [psobject]$Edition
     )
 
-    $workDirectory = Join-Path `
-        -Path ([System.IO.Path]::GetTempPath()) `
-        -ChildPath ('WindowsToolkit-Office-{0}' -f [Guid]::NewGuid().ToString('N'))
+    $workDirectory = Join-Path  -Path ([System.IO.Path]::GetTempPath())  -ChildPath ('WindowsToolkit-Office-{0}' -f [Guid]::NewGuid().ToString('N'))
     $extractDirectory = Join-Path -Path $workDirectory -ChildPath 'ODT'
     $bootstrapperPath = Join-Path -Path $workDirectory -ChildPath 'OfficeDeploymentTool.exe'
     $configurationPath = Join-Path -Path $workDirectory -ChildPath 'OfficeConfiguration.xml'
@@ -5443,29 +5208,17 @@ function Install-OfficeEdition {
 
         Set-ProgressDetail -Label 'Descarcare Office Deployment Tool'
         Show-Status 'Se descarca Office Deployment Tool de la Microsoft...'
-        Invoke-RemoteFileDownload `
-            -Url $odtUrl `
-            -Destination $bootstrapperPath | Out-Null
+        Invoke-RemoteFileDownload  -Url $odtUrl  -Destination $bootstrapperPath | Out-Null
 
-        $bootstrapperSignature = Get-AuthenticodeSignature `
-            -FilePath $bootstrapperPath `
-            -ErrorAction Stop
-        if ($bootstrapperSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
-            $bootstrapperSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+        if (-not (Test-MicrosoftAuthenticodeSignature -FilePath $bootstrapperPath)) {
             throw 'Semnatura Office Deployment Tool nu este valida sau nu apartine Microsoft. Fisierul nu va fi rulat.'
         }
-        Complete-ProgressStep -Label 'ODT descarcat si verificat'
+        Complete-ProgressStep
 
         Set-ProgressDetail -Label 'Extragere Office Deployment Tool'
         Show-Status 'Se pregateste installerul Office...'
         $extractArguments = '/quiet /extract:"{0}"' -f $extractDirectory
-        $extractProcess = Start-Process `
-            -FilePath $bootstrapperPath `
-            -ArgumentList $extractArguments `
-            -Wait `
-            -PassThru `
-            -WindowStyle Hidden `
-            -ErrorAction Stop
+        $extractProcess = Start-Process  -FilePath $bootstrapperPath  -ArgumentList $extractArguments  -Wait  -PassThru  -WindowStyle Hidden  -ErrorAction Stop
         if ($extractProcess.ExitCode -ne 0) {
             throw "Extragerea Office Deployment Tool a esuat (cod $($extractProcess.ExitCode))."
         }
@@ -5475,28 +5228,19 @@ function Install-OfficeEdition {
             throw 'Office Deployment Tool nu a extras setup.exe.'
         }
 
-        $setupSignature = Get-AuthenticodeSignature `
-            -FilePath $setupPath `
-            -ErrorAction Stop
-        if ($setupSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
-            $setupSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+        if (-not (Test-MicrosoftAuthenticodeSignature -FilePath $setupPath)) {
             throw 'Semnatura setup.exe Office nu este valida sau nu apartine Microsoft. Fisierul nu va fi rulat.'
         }
-        Complete-ProgressStep -Label 'Installer Office pregatit'
+        Complete-ProgressStep
 
         Set-ProgressDetail -Label "Instalare $($Edition.Name)"
         Show-Status "Se instaleaza $($Edition.Name). Nu inchide aplicatia pana la finalizare..."
         $configurationArguments = '/configure "{0}"' -f $configurationPath
-        $installProcess = Start-Process `
-            -FilePath $setupPath `
-            -ArgumentList $configurationArguments `
-            -Wait `
-            -PassThru `
-            -ErrorAction Stop
+        $installProcess = Start-Process  -FilePath $setupPath  -ArgumentList $configurationArguments  -Wait  -PassThru  -ErrorAction Stop
         if ($installProcess.ExitCode -ne 0 -and $installProcess.ExitCode -ne 3010) {
             throw "Instalarea Office a esuat (cod ODT $($installProcess.ExitCode)). Verifica jurnalele Office din folderul TEMP."
         }
-        Complete-ProgressStep -Label 'Instalare Office'
+        Complete-ProgressStep
 
         Set-ProgressDetail -Label 'Verificare inregistrare Office'
         $registryPaths = @(
@@ -5510,9 +5254,7 @@ function Install-OfficeEdition {
                     continue
                 }
 
-                $officeConfiguration = Get-ItemProperty `
-                    -LiteralPath $registryPath `
-                    -ErrorAction Stop
+                $officeConfiguration = Get-ItemProperty  -LiteralPath $registryPath  -ErrorAction Stop
                 $installedProducts = @(
                     ([string]$officeConfiguration.ProductReleaseIds -split '[,;]') |
                         ForEach-Object { $_.Trim() }
@@ -5532,7 +5274,7 @@ function Install-OfficeEdition {
             throw "Office Deployment Tool s-a terminat, dar ID-ul $($Edition.Product) nu apare in configuratia Click-to-Run. Verifica jurnalele din folderul TEMP inainte sa incerci din nou."
         }
 
-        Complete-ProgressStep -Label 'Office verificat'
+        Complete-ProgressStep
         Complete-ProgressSequence
         return $installProcess.ExitCode
     }
@@ -5543,11 +5285,7 @@ function Install-OfficeEdition {
                 if (($workItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                     throw 'Folderul temporar Office a devenit un link; curatarea automata a fost oprita.'
                 }
-                Remove-Item `
-                    -LiteralPath $workDirectory `
-                    -Recurse `
-                    -Force `
-                    -ErrorAction Stop
+                Remove-Item  -LiteralPath $workDirectory  -Recurse  -Force  -ErrorAction Stop
             }
             catch {
                 [System.Windows.Forms.MessageBox]::Show(
@@ -5645,7 +5383,9 @@ $officeDownloadButton.Add_Click({
         ) | Out-Null
     }
     finally {
-        Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        if ($script:progressSequence) {
+            Stop-ProgressSequence -Label 'Operatiunea s-a oprit'
+        }
         $officeDownloadButton.Enabled = $true
     }
 })
@@ -5731,13 +5471,7 @@ function Invoke-MasActivation {
         $form.Hide()
 
         $commandLine = '""{0}" -el -qedit {1}"' -f $filePath, $activationArguments[$Method]
-        $process = Start-Process `
-            -FilePath "$env:SystemRoot\System32\cmd.exe" `
-            -ArgumentList "/d /c $commandLine" `
-            -Wait `
-            -PassThru `
-            -WindowStyle Normal `
-            -ErrorAction Stop
+        $process = Start-Process  -FilePath "$env:SystemRoot\System32\cmd.exe"  -ArgumentList "/d /c $commandLine"  -Wait  -PassThru  -WindowStyle Normal  -ErrorAction Stop
         $exitCode = $process.ExitCode
 
         if ($exitCode -ne 0) {
@@ -5783,16 +5517,10 @@ $tsforgeButton.Add_Click({ Invoke-MasActivation -Method 'TSforge' })
 $kmsButton.Add_Click({ Invoke-MasActivation -Method 'OnlineKMS' })
 
 $form.PerformLayout()
-$footerActionHost.Width = [Math]::Max(500, ($footerPanel.ClientSize.Width - 390))
-$footerActionHost.Left = $footerPanel.ClientSize.Width - $footerActionHost.Width
-$statusLabel.Width = [Math]::Max(145, ($footerPanel.ClientSize.Width - 32))
-$progressWidth = [Math]::Max(120, [Math]::Min(240, ($footerActionHost.Left - 32)))
-$progressTrack.Width = $progressWidth
-$progressLabel.Width = [Math]::Min(200, $progressWidth)
-$installButton.Left = $footerInstallPanel.ClientSize.Width - $installButton.Width - 8
+Update-FooterLayout
 Set-ProgressValue -Percent 0 -Label 'Pregatit - 0%'
-Set-AppCategoryCardLayout
-Set-ServiceAppCategoryCardLayout
+Set-CategoryCardLayout -Page $tabApps -Cards $script:appCategoryCards
+Set-CategoryCardLayout -Page $tabAppService -Cards $script:serviceAppCategoryCards
 Select-ToolkitPage -PageKey 'InstallApps'
 
 $form.ShowDialog() | Out-Null
